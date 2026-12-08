@@ -168,6 +168,7 @@ before (routine re-reads left out), `what` in plain words such as `store EQ pres
 { "t": "bt", "action": "volume", "address": "…", "value": 0.6 }   // Bluetooth output volume, 0–1.5 (cubic, like wpctl)
 { "t": "bt", "action": "outSource", "value": "line" }             // what headphones play: line | ph34 | analog | off
 { "t": "bt", "action": "gain", "value": 6 }                        // level to Bluetooth outputs, 0…+20 dB (default +6)
+{ "t": "bt", "action": "adapter", "value": "auto" }                // adapter to use: auto (USB before built-in) or its address
 { "t": "receiver", "id": "squeezelite", "enabled": true, "server": "lms.local" }  // streaming receiver on/off, server ('' = automatic)
 { "t": "routing", "action": "switch", "key": "node:93" }            // make a playing source the heard one
 { "t": "routing", "action": "mode", "value": "newest" }            // newest | mix
@@ -356,7 +357,12 @@ the current sample rate: 0–9 = 44.1, 48, 88.2, 96, 176.4, 192, 352.8, 384, 705
 ```jsonc
 {
   "available": true, "reason": null,
-  "adapter": { "address": "DC:A6:32:…", "name": "ADI-2-Pi", "powered": true, "discoverable": false, "pairable": false, "discovering": false },
+  "adapter": { "address": "DC:A6:32:…", "hci": "hci0", "bus": "builtin", "name": "ADI-2-Pi", "powered": true, "discoverable": false, "pairable": false, "discovering": false },
+  "adapters": [                    // all adapters BlueZ knows; only the one in use is switched on
+    { "address": "DC:A6:32:…", "hci": "hci0", "bus": "builtin", "powered": true, "inUse": true, "paired": 2 }
+  ],                               // bus: usb | builtin (on a Pi: the serial line) | null (unknown)
+  "adapterChoice": "auto",         // setting: auto = a USB adapter before the built-in one, or an address
+  "adapterMissing": false,         // the chosen adapter isn't there; another one is used meanwhile
   "pairingUntil": null,            // ms timestamp while phones can pair
   "scanUntil": null,               // ms timestamp while searching
   "devices": [{
@@ -374,7 +380,9 @@ the current sample rate: 0–9 = 44.1, 48, 88.2, 96, 176.4, 192, 352.8, 384, 705
 }
 ```
 
-Listed devices: paired ones, plus audio devices found by a running search. Pairing from other
+Listed devices: those of the adapter in use – paired ones, plus audio devices found by a running
+search. Pairings belong to an adapter; switching adapters ends the pairing window and a search,
+and switches the other adapters off. Pairing from other
 devices is only accepted while the pairing window is open; paired devices may use audio services
 (A2DP, AVRCP) only. With `outSource` `line` or `ph34`, connecting Bluetooth headphones sets that
 output's Loopback (index 17) to 3 = “post FX −6 dB” and frees USB record 1/2 from the other
@@ -496,7 +504,7 @@ own Auto stays in USB mode while the Pi is connected).
   "limits": { "line": null, "ph12": 0, "ph34": 0 },    // max dB the bridge will set, null = none
   "riseDbPerSec": 0,                                   // limit how fast volume may rise, 0 = off
   "link": [],                                          // e.g. ["ph12","ph34"]: these volumes move together
-  "bluetooth": { "outSource": "line", "gainDb": 6, "loop": null },   // what Bluetooth headphones play: line | ph34 | analog | off; their level 0…+20 dB; loop: Loopback values the bridge replaced for them ({ saved, set } per output) until they are put back
+  "bluetooth": { "outSource": "line", "gainDb": 6, "loop": null, "adapter": "auto" },   // what Bluetooth headphones play: line | ph34 | analog | off; their level 0…+20 dB; loop: Loopback values the bridge replaced for them ({ saved, set } per output) until they are put back; adapter: auto or an address
   "receivers": { "airplay": { "enabled": true }, "spotify": { "enabled": true }, "upnp": { "enabled": true, "uuid": "…" },
                  "squeezelite": { "enabled": false, "server": "" }, "snapcast": { "enabled": false, "server": "" } },
   "routing": { "mode": "newest", "rate": 0, "usb": { "line": true, "ph34": true }, "held": { "line": null, "ph34": null } },

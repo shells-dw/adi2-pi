@@ -5,6 +5,9 @@ Bluetooth hardware. Control interface net.adi2pi.Test on /test:
   AddDevice(address, name, icon, uuids)   a device shows up (as during a scan)
   IncomingPair(address) -> b              a phone tries to pair with us (asks the agent)
   Agent() -> s                            the registered agent path ('' if none)
+  AddAdapter(hci, address)                another adapter is plugged in (powered, as BlueZ does)
+  RemoveAdapter(hci)                      it is unplugged
+  Powered(hci) -> b                       whether that adapter is switched on
 """
 import sys
 import dbus
@@ -204,6 +207,27 @@ class Test(dbus.service.Object):
             return True
         except dbus.exceptions.DBusException:
             return False
+
+    @dbus.service.method("net.adi2pi.Test", in_signature="ss", out_signature="")
+    def AddAdapter(self, hci, address):
+        path = "/org/bluez/" + str(hci)
+        props = {"Address": dbus.String(address), "Alias": dbus.String(str(hci)), "Powered": dbus.Boolean(True),
+                 "Discoverable": dbus.Boolean(False), "Pairable": dbus.Boolean(False), "Discovering": dbus.Boolean(False),
+                 "DiscoverableTimeout": dbus.UInt32(180), "PairableTimeout": dbus.UInt32(0)}
+        self.root.objs[path] = Adapter(self.root.bus, path, "org.bluez.Adapter1", props, self.root)
+        self.root.InterfacesAdded(dbus.ObjectPath(path), {"org.bluez.Adapter1": props})
+
+    @dbus.service.method("net.adi2pi.Test", in_signature="s", out_signature="")
+    def RemoveAdapter(self, hci):
+        path = "/org/bluez/" + str(hci)
+        a = self.root.objs.pop(path, None)
+        if a:
+            a.remove_from_connection()
+            self.root.InterfacesRemoved(dbus.ObjectPath(path), ["org.bluez.Adapter1"])
+
+    @dbus.service.method("net.adi2pi.Test", in_signature="s", out_signature="b")
+    def Powered(self, hci):
+        return bool(self.root.objs["/org/bluez/" + str(hci)].props["Powered"])
 
     @dbus.service.method("net.adi2pi.Test", in_signature="", out_signature="s")
     def Agent(self):

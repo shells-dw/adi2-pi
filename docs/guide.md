@@ -62,7 +62,12 @@ For audio the Pi plays (Bluetooth, network receivers); the ADI-2's own settings 
   (its Loopback is set to Post FX −6 dB while connected and restored afterwards; *Level*, default
   +6 dB, makes up for the −6 dB), the analog input, or off.
 - Codecs to headphones: LDAC, aptX HD, aptX, SBC-XQ, SBC; from phones aptX HD, aptX, SBC-XQ, SBC.
-- The Pi 4 shares its antenna with 2.4 GHz Wi-Fi: use Ethernet or 5 GHz for LDAC.
+- The Pi 4 shares its antenna with 2.4 GHz Wi-Fi: use Ethernet or 5 GHz for LDAC, or a USB
+  Bluetooth adapter.
+- **USB adapter:** used instead of the built-in one as soon as it is plugged in; the built-in one
+  is switched off (and used again when the USB adapter is unplugged). Bluetooth → *Adapter* picks
+  one by hand. Pairings belong to an adapter: pair phones and headphones again after a switch. An
+  adapter with a Realtek RTL8761B needs Realtek's firmware (`firmware-realtek`).
 
 ## Network receivers
 

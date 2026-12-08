@@ -1933,17 +1933,40 @@
             : h('button', { class: 'btn primary', onclick: () => btAct('scan', { seconds: 30 }) }, tr('Search')))),
         found.length ? h('ul', { class: 'bt-list' }, found.map((d) => devRow(d, 'out'))) : (scanning ? h('p', { class: 'hint' }, tr('Nothing found yet…')) : null));
 
+      // ---- which adapter (only worth a card with more than one, or a chosen one that's gone)
+      const adapters = bt.adapters || [];
+      const adName = (a) => `${a.bus === 'usb' ? tr('USB adapter') : a.bus === 'builtin' ? tr('Built-in') : tr('Adapter {0}', [a.hci])} · ${a.address}`;
+      let adCard = null;
+      if (adapters.length > 1 || bt.adapterChoice !== 'auto') {
+        const inUse = adapters.find((a) => a.inUse);
+        const opts = [['auto', tr('Automatic (USB adapter first)')], ...adapters.map((a) => [a.address, adName(a)])];
+        if (bt.adapterChoice !== 'auto' && !adapters.some((a) => a.address === bt.adapterChoice)) opts.push([bt.adapterChoice, tr('{0} (not connected)', [bt.adapterChoice])]);
+        const adSel = h('select', { 'aria-label': tr('Bluetooth adapter') }, opts.map(([v, t]) => h('option', { value: v, text: t, selected: bt.adapterChoice === v })));
+        adSel.addEventListener('change', () => {
+          if (confirm(tr('Switch the Bluetooth adapter? Connected devices are disconnected, and devices paired with the other adapter have to be paired again.'))) btAct('adapter', { value: adSel.value });
+          else adSel.value = bt.adapterChoice;
+        });
+        adCard = card(tr('Adapter'),
+          h('div', { class: 'row' }, h('div', { class: 'lab' }, tr('Use'), inUse ? h('small', null, tr('In use: {0}', [adName(inUse)])) : null), h('div', { class: 'ctl' }, adSel)),
+          bt.adapterMissing ? h('p', { class: 'warn-note' }, tr('The chosen adapter is not connected; the other one is used meanwhile.')) : null,
+          h('p', { class: 'hint help' }, tr('Only one adapter is used; the others are switched off. Each adapter has its own pairings: after switching, pair phones and headphones again. A USB adapter has its own antenna, unlike the Pi\'s built-in one, which shares it with Wi-Fi.')),
+          adapters.length > 1 ? h('ul', { class: 'bt-list' }, adapters.map((a) => h('li', { class: `bt-dev${a.inUse ? ' on' : ''}` },
+            h('div', { class: 'bt-name' }, h('b', null, adName(a)), h('small', null, a.hci)),
+            h('div', { class: 'bt-facts' }, h('span', { class: 'hint inl' }, a.inUse ? tr('in use') : tr('switched off')), h('span', { class: 'hint inl' }, tr('{0} paired', [a.paired])))))) : null);
+      }
+
       const audioOk = bt.audio && bt.audio.available && !bt.audio.reason;
       const info = card(tr('Good to know'),
         !audioOk ? h('p', { class: 'warn-note', style: { marginTop: 0 } }, tr('Audio: {0}.', [(bt.audio && bt.audio.reason) || tr('the audio service is not running')])) : null,
         h('p', { class: 'hint help', style: { marginTop: audioOk ? 0 : null } }, tr('The best codec both sides support is used: LDAC, aptX HD, aptX, SBC-XQ or SBC to headphones; aptX HD, aptX, SBC-XQ or SBC from phones (iPhones use SBC – AAC isn\'t available on Raspberry Pi OS).')),
-        h('p', { class: 'hint help' }, tr('The Pi\'s Bluetooth shares its antenna with Wi-Fi on 2.4 GHz. For dropout-free LDAC, connect the Pi by Ethernet or use 5 GHz Wi-Fi.')),
+        h('p', { class: 'hint help' }, tr('The Pi\'s Bluetooth shares its antenna with Wi-Fi on 2.4 GHz. For dropout-free LDAC, connect the Pi by Ethernet or use 5 GHz Wi-Fi, or plug in a USB Bluetooth adapter: ADI-2-Pi uses it instead of the built-in one.')),
         h('p', { class: 'hint help' }, tr('Bluetooth runs at 44.1 or 48 kHz; the ADI-2 follows that over USB.')));
 
       const conn = (out) => (bt.devices || []).filter((d) => d.connected && (out ? d.canReceive : d.canSend)).map((d) => d.name || d.address);
       lay.set([
         sec(inCard, { icon: 'phone', summary: () => conn(false).join(', ') }),
         sec(outCard, { icon: 'headphones', summary: () => conn(true).join(', ') }),
+        adCard ? sec(adCard, { icon: 'bt', summary: () => { const u = adapters.find((a) => a.inUse); return u ? adName(u) : ''; } }) : null,
         sec(info, { icon: 'info' }),
       ]);
       clearTimeout(tick);

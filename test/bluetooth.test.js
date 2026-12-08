@@ -97,3 +97,70 @@ test('Bluetooth helper: pairing window, scan, pair, connect, forget, refusals', 
     bus.proc.kill();
   }
 });
+
+test('Bluetooth helper: a USB adapter is used before the built-in one; the choice can be set; the other is switched off', { skip: !canRun && 'python3-dbus or dbus-daemon missing' }, async () => {
+  const fs = require('fs');
+  const os = require('os');
+  // how the kernel shows the adapters: the Pi's built-in one on a serial line, a dongle on USB
+  const sysfs = fs.mkdtempSync(path.join(os.tmpdir(), 'adi2pi-bt-sysfs-'));
+  for (const [hci, dev] of [['hci0', '/sys/devices/platform/soc/fe201000.serial/serial0/serial0-0'], ['hci1', '/sys/devices/platform/scb/fd500000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0/usb1/1-1/1-1.3/1-1.3:1.0']]) {
+    fs.mkdirSync(path.join(sysfs, hci));
+    fs.symlinkSync(dev, path.join(sysfs, hci, 'device'));
+  }
+  const bus = await startBus();
+  const env = { DBUS_SESSION_BUS_ADDRESS: bus.address, DBUS_SYSTEM_BUS_ADDRESS: bus.address, ADI2PI_BT_SYSFS: sysfs };
+  const fake = spawn(PY, [path.join(__dirname, 'fake-bluez.py')], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((r) => fake.stdout.once('data', r));
+  const BUILTIN = 'B8:27:EB:00:00:01', USB = '00:1A:7D:DA:71:0A';
+  const bt = new Bluetooth({ log: quiet, env, alias: 'ADI-2-Pi Test', python: PY });
+  const powered = (hci) => /true/.test(ctl(bus.address, 'Powered', `string:${hci}`));
+  try {
+    bt.start();
+    await until(() => bt.state.available && bt.state.adapter && bt.state.adapter.powered);
+    assert.strictEqual(bt.state.adapter.address, BUILTIN);
+    assert.strictEqual(bt.state.adapter.bus, 'builtin');
+    assert.strictEqual(bt.state.adapters.length, 1);
+    assert.ok(bt.device('66:66:66:66:66:66'), 'the speaker paired with the built-in adapter is listed');
+
+    // plugged in: used instead, the built-in one switched off; its pairings aren't listed
+    ctl(bus.address, 'AddAdapter', 'string:hci1', `string:${USB}`);
+    await until(() => bt.state.adapter && bt.state.adapter.address === USB);
+    assert.strictEqual(bt.state.adapter.bus, 'usb');
+    await until(() => bt.state.adapter.name === 'ADI-2-Pi Test' && bt.state.adapter.powered);   // set up with our name
+    await until(() => !powered('hci0'));
+    assert.ok(powered('hci1'));
+    assert.strictEqual(bt.device('66:66:66:66:66:66'), null);
+    assert.deepStrictEqual(bt.state.adapters.map((a) => [a.hci, a.bus, a.inUse, a.paired]), [['hci0', 'builtin', false, 1], ['hci1', 'usb', true, 0]]);
+
+    // chosen by hand: the built-in one again, the USB one off
+    const st = await bt.setAdapter(BUILTIN.toLowerCase());
+    assert.strictEqual(st.adapter.address, BUILTIN);
+    assert.strictEqual(st.adapterChoice, BUILTIN);
+    await until(() => powered('hci0') && !powered('hci1'));
+    assert.ok(bt.device('66:66:66:66:66:66'));
+    // a pairing window doesn't survive a switch
+    await bt.cmd('pairing', { seconds: 60 });
+    await bt.setAdapter(USB);
+    await until(() => bt.state.adapter.address === USB && !bt.state.pairingUntil);
+    assert.strictEqual(bt.state.adapter.discoverable, false);
+
+    // the chosen one unplugged: the other is used meanwhile, and the choice is kept
+    ctl(bus.address, 'RemoveAdapter', 'string:hci1');
+    await until(() => bt.state.adapter && bt.state.adapter.address === BUILTIN && bt.state.adapter.powered);
+    assert.strictEqual(bt.state.adapterChoice, USB);
+    assert.strictEqual(bt.state.adapterMissing, true);
+    // and plugged in again: back to it
+    ctl(bus.address, 'AddAdapter', 'string:hci1', `string:${USB}`);
+    await until(() => bt.state.adapter.address === USB && !bt.state.adapterMissing);
+    await until(() => !powered('hci0'));
+
+    await assert.rejects(bt.setAdapter('nonsense'), /auto or an address/);
+    await bt.setAdapter('auto');
+    assert.strictEqual(bt.state.adapter.address, USB);
+  } finally {
+    bt.stop();
+    fake.kill();
+    bus.proc.kill();
+    fs.rmSync(sysfs, { recursive: true, force: true });
+  }
+});

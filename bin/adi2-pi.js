@@ -89,7 +89,7 @@ let receivers = null;
 let nowPlaying = null;
 const audioRuntime = process.env.ADI2PI_AUDIO_RUNTIME || '/run/adi2-pi-audio';
 if (args.mock) {
-  bt = new MockBluetooth({ alias: settings.get().name });
+  bt = new MockBluetooth({ alias: settings.get().name, adapter: settings.get().bluetooth.adapter });
   audio = new MockAudio({ bt, getSettings: () => settings.get() });
   receivers = new MockReceivers({ getSettings: () => settings.get(), updateSettings: (p) => settings.update(p) });
   nowPlaying = new NowPlaying({ bt, log });
@@ -97,7 +97,7 @@ if (args.mock) {
   nowPlaying.handleHook({ receiver: 'spotify', event: 'track_changed', name: 'Simulated Song', artists: 'The Mock Band', album: 'Test Signals', durationMs: 214000 });
   nowPlaying.handleHook({ receiver: 'spotify', event: 'playing', positionMs: 42000 });
 } else if (!args.noAudio) {
-  bt = new Bluetooth({ log, alias: settings.get().name });
+  bt = new Bluetooth({ log, alias: settings.get().name, adapter: settings.get().bluetooth.adapter });
   audio = new Audio({ log, dev, getSettings: () => settings.get(), settings, env: { XDG_RUNTIME_DIR: audioRuntime } });
   nowPlaying = new NowPlaying({ dataDir: args.noStreaming ? null : dataDir, bt, log });
   if (!args.noStreaming) {
@@ -118,6 +118,8 @@ if (receivers) {
     if (now !== svLast) { svLast = now; receivers.apply(); }
   });
 }
+// the Bluetooth adapter chosen on the page (or by restoring a backup)
+if (bt) settings.on('change', (s) => { if (s.bluetooth.adapter !== bt.adapterChoice) bt.setAdapter(s.bluetooth.adapter).catch(() => {}); });
 const automation = new Automation({ dev, settings, bt, audio, log });
 const restore = new Restore({ dev, settings, log });
 // Waveshare UPS HAT on I²C (if there is one); simulated with --mock

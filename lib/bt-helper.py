@@ -7,6 +7,10 @@ Protocol: JSON lines on stdin/stdout.
   out:  {"id": 1, "ok": true, "result": …}   or   {"id": 1, "ok": false, "error": "…", "code": "org.bluez.Error.…"}
   out:  {"event": "state", "state": {…}}     whenever something changes
 
+Adapter: the one chosen with the "adapter" command (by address), else "auto": a USB adapter before
+a built-in one (on a Pi, the built-in one is on a serial line). The others are switched off, so
+devices paired with them don't connect meanwhile. Pairings belong to an adapter.
+
 Pairing policy (the agent):
   - other devices (phones) can only pair while the pairing window is open ("pairing" command);
   - devices we pair ourselves ("pair" command) are accepted while that pairing runs;
@@ -36,6 +40,7 @@ PLAYER = "org.bluez.MediaPlayer1"   # AVRCP: play state and track of a phone pla
 PROPS = "org.freedesktop.DBus.Properties"
 OM = "org.freedesktop.DBus.ObjectManager"
 AGENT_PATH = "/net/adi2pi/agent"
+SYSFS = os.environ.get("ADI2PI_BT_SYSFS", "/sys/class/bluetooth")   # tests: a folder with hciN/device links
 AGENT_CAPS = "NoInputNoOutput"
 
 A2DP_SOURCE = "0000110a"  # the device sends audio (phone, computer)
@@ -131,6 +136,9 @@ class Helper:
         self.scan_until = 0.0
         self.scan_timer = None
         self.outgoing = set()        # device paths we are pairing ourselves
+        self.prefer = "auto"         # adapter address, or "auto"
+        self.current = None          # adapter path set up for use
+        self.buses = {}              # adapter path -> "usb" | "builtin" | None
         self.agent = None
         self.available = False
         self.reason = "starting"
@@ -150,6 +158,7 @@ class Helper:
             GLib.timeout_add(300, self._setup)
         else:
             self.objects = {}
+            self.current = None
             self.agent_registered = False
             self.available = False
             self.reason = "the Bluetooth service (bluetoothd) is not running"
@@ -170,9 +179,10 @@ class Helper:
             self.emit()
             return False
         self._register_agent()
-        self._prepare_adapter()
+        self.current = None
         self.available = True
         self.reason = None
+        self._select()
         self.emit()
         return False
 
@@ -190,8 +200,10 @@ class Helper:
         except dbus.exceptions.DBusException as e:
             log("agent: %s" % e.get_dbus_message())
 
-    def _prepare_adapter(self):
-        a = self.adapter_path()
+    def _prepare_adapter(self, a=None):
+        a = a or self.adapter_path()
+        if not a:
+            return
         try:
             self._set(a, ADAPTER, "Powered", dbus.Boolean(True))
         except dbus.exceptions.DBusException as e:
@@ -209,8 +221,9 @@ class Helper:
         entry = self.objects.setdefault(str(path), {})
         for i, v in ifaces.items():
             entry[str(i)] = dict(v)
-        if ADAPTER in ifaces and not self.available:
-            GLib.timeout_add(300, self._setup)
+        if ADAPTER in ifaces:
+            # a USB adapter plugged in: set up, or switch to it when it's the one to use
+            GLib.timeout_add(300, self._select if self.available else self._setup)
         self.emit()
 
     def _ifaces_removed(self, path, ifaces):
@@ -221,10 +234,16 @@ class Helper:
             entry.pop(str(i), None)
         if not entry:
             self.objects.pop(str(path), None)
-        if ADAPTER in ifaces and self.available and not self.adapter_path():
-            # the adapter is gone (USB adapter unplugged): set it up again when one comes back
-            self.available = False
-            self.reason = "no Bluetooth adapter found (is Bluetooth switched off in the Pi's config or blocked by rfkill?)"
+        if ADAPTER in ifaces:
+            self.buses.pop(str(path), None)
+            if self.current == str(path):
+                self.current = None
+            if self.available and not self.adapter_path():
+                # the adapter is gone (USB adapter unplugged): set it up again when one comes back
+                self.available = False
+                self.reason = "no Bluetooth adapter found (is Bluetooth switched off in the Pi's config or blocked by rfkill?)"
+            elif self.available:
+                GLib.timeout_add(300, self._select)   # go on with another one
         self.emit()
 
     def _props_changed(self, iface, changed, invalidated, path=None):
@@ -242,9 +261,61 @@ class Helper:
                 log("trust: %s" % e.get_dbus_message())
         self.emit()
 
+    def adapter_paths(self):
+        return sorted(p for p, ifs in self.objects.items() if ADAPTER in ifs)
+
+    def _address(self, path):
+        return str(self.objects.get(path, {}).get(ADAPTER, {}).get("Address", "")).upper()
+
+    def bus_of(self, path):
+        """How the adapter is attached: "usb", "builtin" (on a Pi: the serial line), None = unknown."""
+        if self.buses.get(path) is None:
+            link = os.path.join(SYSFS, path.rsplit("/", 1)[-1], "device")
+            if os.path.lexists(link):
+                self.buses[path] = "usb" if "/usb" in os.path.realpath(link) else "builtin"
+        return self.buses.get(path)
+
     def adapter_path(self):
-        paths = sorted(p for p, ifs in self.objects.items() if ADAPTER in ifs)
-        return paths[0] if paths else None
+        """The adapter to use: the chosen one if it's there, else a USB adapter, else the first."""
+        paths = self.adapter_paths()
+        if not paths:
+            return None
+        if self.prefer != "auto":
+            for p in paths:
+                if self._address(p) == self.prefer:
+                    return p
+        usb = [p for p in paths if self.bus_of(p) == "usb"]
+        return (usb or paths)[0]
+
+    def _select(self):
+        """Use adapter_path(): set it up when it changed; the other adapters are switched off."""
+        want = self.adapter_path()
+        if not want or not self.available:
+            return False
+        changed = want != self.current
+        if changed:
+            if self.current:
+                self._close_windows()
+            self.current = want
+            self._prepare_adapter(want)
+            log("using %s %s (%s)" % (want.rsplit("/", 1)[-1], self._address(want), self.bus_of(want) or "unknown bus"))
+        for p in self.adapter_paths():
+            if p != want and self.objects[p][ADAPTER].get("Powered"):
+                try:
+                    self._set(p, ADAPTER, "Powered", dbus.Boolean(False))
+                except dbus.exceptions.DBusException as e:
+                    log("power off %s: %s" % (p, e.get_dbus_message()))
+        if changed:
+            self.emit()
+        return False
+
+    def _close_windows(self):
+        """Switching adapters ends a pairing window and a search (they belonged to the other one)."""
+        for t in (self.pair_timer, self.scan_timer):
+            if t:
+                GLib.source_remove(t)
+        self.pair_timer = self.scan_timer = None
+        self.pair_until = self.scan_until = 0
 
     def device_path(self, address):
         a = self.adapter_path()
@@ -291,11 +362,27 @@ class Helper:
                 "audio": bool(uuids & AUDIO_UUIDS) or (cls >> 8) & 0x1f == 0x04,
             })
         devices.sort(key=lambda x: (not x["connected"], not x["paired"], -(x["rssi"] or -999), x["name"].lower()))
+        adapters = []
+        for p in self.adapter_paths():
+            x = self.objects[p][ADAPTER]
+            adapters.append({
+                "address": self._address(p),
+                "hci": p.rsplit("/", 1)[-1],
+                "bus": self.bus_of(p),
+                "powered": bool(x.get("Powered", False)),
+                "inUse": p == a,
+                "paired": sum(1 for q, ifs in self.objects.items() if q.startswith(p + "/") and ifs.get(DEVICE, {}).get("Paired")),
+            })
         return {
             "available": self.available,
             "reason": self.reason,
+            "adapters": adapters,
+            "adapterChoice": self.prefer,
+            "adapterMissing": self.prefer != "auto" and not any(x["address"] == self.prefer for x in adapters),
             "adapter": {
                 "address": str(ad.get("Address", "")),
+                "hci": a.rsplit("/", 1)[-1],
+                "bus": self.bus_of(a),
                 "name": str(ad.get("Alias", "")),
                 "powered": bool(ad.get("Powered", False)),
                 "discoverable": bool(ad.get("Discoverable", False)),
@@ -345,11 +432,27 @@ class Helper:
             except dbus.exceptions.DBusException as e:
                 log("%s: %s" % (k, e.get_dbus_message()))
 
+    def _prefer(self, value):
+        v = str(value or "auto").strip().upper()
+        if v != "AUTO" and not (len(v) == 17 and all(c in "0123456789ABCDEF:" for c in v) and v.count(":") == 5):
+            raise ValueError("adapter must be auto or an address AA:BB:CC:DD:EE:FF")
+        self.prefer = "auto" if v == "AUTO" else v
+
     def cmd_init(self, m, done):
         if m.get("alias"):
             self.alias = str(m["alias"])[:40]
+        if m.get("adapter"):
+            self._prefer(m["adapter"])
         if self.available:
             self._prepare_adapter()
+            self._select()
+        done(self.state())
+
+    def cmd_adapter(self, m, done):
+        """Which adapter to use: an address, or "auto" (a USB adapter before the built-in one)."""
+        self._prefer(m.get("address"))
+        if self.available:
+            self._select()
         done(self.state())
 
     def cmd_alias(self, m, done):

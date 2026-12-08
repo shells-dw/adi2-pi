@@ -58,6 +58,20 @@ test('Bluetooth API: view, pairing window, search, pair, volume, out source, nam
     settings.update({ name: 'Living Room' });
     await until(async () => (await get()).adapter.name === 'Living Room');
 
+    // adapters: the simulation has a built-in and a USB one; "auto" uses the USB one
+    v = await get();
+    assert.strictEqual(v.adapterChoice, 'auto');
+    assert.deepStrictEqual(v.adapters.map((x) => [x.bus, x.inUse]), [['builtin', false], ['usb', true]]);
+    v = (await post({ action: 'adapter', value: 'dc:a6:32:00:00:01' })).body;
+    assert.strictEqual(v.adapterChoice, 'DC:A6:32:00:00:01');
+    assert.strictEqual(v.adapter.bus, 'builtin');
+    assert.strictEqual(settings.get().bluetooth.adapter, 'DC:A6:32:00:00:01');
+    assert.ok(!v.devices.some((d) => d.address === '14:3F:A6:01:02:03'), 'the headphones were paired with the other adapter');
+    assert.strictEqual((await post({ action: 'adapter', value: 'hci0' })).status, 400);
+    v = (await post({ action: 'adapter', value: 'auto' })).body;
+    assert.strictEqual(v.adapter.bus, 'usb');
+    assert.ok(v.devices.some((d) => d.address === '14:3F:A6:01:02:03'));
+
     // it's part of the full state too
     const st = await fetch(`${base}/api/state`).then((x) => x.json());
     assert.ok(st.bluetooth && Array.isArray(st.bluetooth.devices));
