@@ -64,6 +64,7 @@
     mqtt: null,            // MQTT connection status
     ups: null,             // UPS HAT: battery, power source
     updates: null,         // update check: latest release on GitHub
+    network: null,         // the Pi's network: interfaces, Wi-Fi networks, a change to confirm
     nowplaying: null,      // title, artist, album per source (AirPlay, Spotify Connect, Bluetooth)
   };
   const subs = new Map();  // key → Set(fn)
@@ -256,6 +257,7 @@
         if (m.osUpdates) { S.osUpdates = m.osUpdates; for (const fn of updSubs) fn(); }
         if (m.selfUpdate) { S.selfUpdate = m.selfUpdate; for (const fn of updSubs) fn(); }
         if (m.nowplaying) S.nowplaying = m.nowplaying;
+        if (m.network) { netChanged(m.network); }
         for (const fn of npSubs) fn();
         for (const fn of autoSubs) fn();
         for (const fn of rtSubs) fn();
@@ -306,6 +308,7 @@
       case 'automation': S.automation = m.automation; for (const fn of autoSubs) fn(); break;
       case 'restore': S.restore = m.restore; for (const fn of autoSubs) fn(); break;
       case 'ups': S.ups = m.ups; for (const fn of upsSubs) fn(); break;
+      case 'network': netChanged(m.network); break;
       case 'updates': S.updates = m.updates; for (const fn of updSubs) fn(); break;
       case 'osUpdates': S.osUpdates = m.osUpdates; for (const fn of updSubs) fn(); break;
       case 'selfUpdate': S.selfUpdate = m.selfUpdate; for (const fn of updSubs) fn(); break;
@@ -370,6 +373,7 @@
     } else if (ro) ro.remove();
     b.hidden = !banner;
     b.textContent = banner;
+    renderNetBar();
     // controls can't reach the unit: show it instead of letting clicks go nowhere
     const unitSilent = S.online && S.device.connected && S.device.answering === false && !['bridge', 'bluetooth', 'streaming', 'routing', 'debug'].includes(S.tab);
     // ADI-2-Pi itself unreachable: nothing on the page can be changed (System keeps language and theme)
@@ -588,6 +592,7 @@
     list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
     headphones: 'M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z',
     bt: 'm7 7 10 10-5 5V2l5 5L7 17',
+    wifi: 'M2 9a15 15 0 0 1 20 0M5.5 12.8a10 10 0 0 1 13 0M9 16.5a5 5 0 0 1 6 0M12 20h.01',
     out: 'M5 12h14M13 6l6 6-6 6',
     display: 'M3 4h18v12H3zM8 20h8M12 16v4',
     info: 'M12 16v-4M12 8h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z',
@@ -708,7 +713,7 @@
     }
     // the summaries follow the state
     const refresh = () => { if (root.isConnected && cards.length) drawList(); };
-    for (const set_ of [settingsSubs, statusSubs, autoSubs, ipSubs, upsSubs, updSubs, npSubs, rtSubs, btSubs, rxSubs, trSubs]) set_.add(() => { clearTimeout(refresh.t); refresh.t = setTimeout(refresh, 120); });
+    for (const set_ of [settingsSubs, statusSubs, autoSubs, ipSubs, upsSubs, updSubs, netSubs, npSubs, rtSubs, btSubs, rxSubs, trSubs]) set_.add(() => { clearTimeout(refresh.t); refresh.t = setTimeout(refresh, 120); });
     return { el: root, set, close };
   }
 
@@ -2216,6 +2221,175 @@
     return c;
   }
 
+  // ------------------------------------------------------------------ network (lib/network.js)
+  const netSubs = new Set();
+  let netTarget = null;   // the address asked for last (the page may lose the Pi before it hears back)
+  let netTick = null;
+  const netAct = (action, extra = {}) => send({ t: 'network', action, ...extra }).then((m) => { netChanged(m.network); });
+  const pageAt = (address) => `http://${address}${location.port ? `:${location.port}` : ''}/#bridge`;
+  function netChanged(n) {
+    // by the seconds left, not by the Pi's clock (it may be wrong, e.g. without internet)
+    S.network = n && n.pending ? { ...n, pending: { ...n.pending, until: Date.now() + n.pending.leftSec * 1000 } } : n;
+    renderNetBar();
+    for (const fn of netSubs) fn();
+  }
+
+  /** On every tab: a network change being applied, or waiting to be confirmed. */
+  function renderNetBar() {
+    clearTimeout(netTick);
+    const n = S.network;
+    let bar = $('#netBar');
+    const p = n && n.pending;
+    const until = p ? p.until : 0;
+    const left = Math.ceil((until - Date.now()) / 1000);
+    if (!n || (!n.busy && (!p || left <= 0))) { if (bar) bar.remove(); netTarget = null; return; }
+    if (!bar) { bar = h('div', { class: 'banner netbar', id: 'netBar', role: 'status' }); $('#banner').after(bar); }
+    const addr = (p && p.address) || netTarget;
+    const link = addr && addr !== location.hostname ? h('a', { href: pageAt(addr) }, tr('Open the page at {0}', [addr])) : null;
+    if (p) {
+      fill(bar, h('span', { class: 'netbar-text' }, h('b', null, tr('Keep the new network settings?')), ' ', tr('Without an answer the previous ones come back in {0}.', [mmss(until - Date.now())]), link ? ' ' : null, link),
+        S.online ? h('span', { class: 'netbar-btns' },
+          h('button', { class: 'btn primary', onclick: () => netAct('keep').catch(() => {}) }, tr('Keep')),
+          h('button', { class: 'btn', onclick: () => netAct('undo').catch(() => {}) }, tr('Undo'))) : null);
+      netTick = setTimeout(renderNetBar, 1000);
+    } else {
+      fill(bar, h('span', { class: 'netbar-text' }, h('b', null, n.busy === 'undo' ? tr('Restoring the previous network settings…') : tr('Changing the network…')), ' ',
+        n.busy === 'undo' ? null : tr('If this page stops answering, open it at the Pi’s new address or name within 2 minutes and choose Keep.'), link ? ' ' : null, link));
+    }
+  }
+
+  function netSummary() {
+    const n = S.network;
+    if (!n || !n.available) return '';
+    const on = n.devices.filter((d) => d.state === 'connected');
+    return on.map((d) => (d.type === 'lan' ? tr('Cable') : d.network || tr('Wi-Fi'))).join(' · ') || tr('not connected');
+  }
+
+  /** System → Network: LAN port and Wi-Fi – addresses, DNS, networks, on/off. */
+  function networkCard() {
+    const body = h('div', { class: 'net' });
+    let open = null;      // { key, el } the form that is open; kept over redraws
+    let waitingDraw = false;
+    const act = (action, extra) => netAct(action, extra).catch(() => {});
+    const close = () => { open = null; draw(true); };
+    const toggle = (key, make) => { if (open && open.key === key) return close(); open = { key, el: make() }; draw(true); const f = open.el.querySelector('input, select'); if (f) f.focus(); };
+    const form = (key) => (open && open.key === key ? open.el : null);
+    const field = (label, control, hint) => h('label', { class: 'net-field' }, h('span', null, label), control, hint ? h('small', null, hint) : null);
+
+    /** Address and DNS. cfg: stored settings; dev: the interface now (prefills a fixed address). */
+    function ipForm(cfg, dev, save) {
+      const now = (dev && dev.addresses[0]) || '';
+      const [a, bits] = (cfg.address || now || '').split('/');
+      const method = h('select', null, [['auto', tr('Automatic (DHCP)')], ['manual', tr('Fixed address')]].map(([v, t]) => h('option', { value: v, text: t, selected: cfg.method === v })));
+      const ip = (value, ph) => h('input', { type: 'text', value: value || '', placeholder: ph, inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' });
+      const address = ip(a, '192.168.1.20');
+      const maskOf = (n) => [0, 8, 16, 24].map((s) => { const b = Math.max(0, Math.min(8, n - s)); return 256 - 2 ** (8 - b); }).join('.');
+      const mask = h('select', null, Array.from({ length: 23 }, (_, i) => 30 - i).map((n) => h('option', { value: n, text: `${maskOf(n)} (/${n})`, selected: n === (Number(bits) || 24) })));
+      const gateway = ip(cfg.method === 'manual' ? cfg.gateway : dev && dev.gateway, '192.168.1.1');
+      const dns = h('input', { type: 'text', value: cfg.dns.join(', '), autocomplete: 'off', spellcheck: 'false' });
+      const ipv6 = h('select', null, [['auto', tr('Automatic')], ['off', tr('Off')]].map(([v, t]) => h('option', { value: v, text: t, selected: cfg.ipv6 === v })));
+      const fixed = h('div', { class: 'net-fields' }, field(tr('Address'), address), field(tr('Netmask'), mask), field(tr('Router'), gateway));
+      const show = () => {
+        const m = method.value === 'manual';
+        fixed.hidden = !m;
+        dns.placeholder = m ? ((dev && dev.dns.filter((d) => !d.includes(':')).join(', ')) || '192.168.1.1') : tr('from the router');
+        if (m && !dns.value && cfg.method !== 'manual') dns.value = dev ? dev.dns.filter((d) => !d.includes(':')).slice(0, 4).join(', ') : '';
+      };
+      method.addEventListener('change', show);
+      show();
+      return h('form', { class: 'net-form', onsubmit: (e) => {
+        e.preventDefault();
+        const m = method.value === 'manual';
+        netTarget = m ? address.value.trim() : null;
+        save({ method: method.value, ...(m ? { address: `${address.value.trim()}/${mask.value}`, gateway: gateway.value.trim() || null } : {}), dns: dns.value.split(/[\s,;]+/).filter(Boolean), ipv6: ipv6.value }).then(close).catch(() => {});
+      } },
+        field(tr('IPv4 address'), method), fixed,
+        h('div', { class: 'net-fields' }, field(tr('DNS servers'), dns, tr('separated by commas')), field(tr('IPv6'), ipv6)),
+        h('div', { class: 'net-btns' }, h('button', { class: 'btn primary', type: 'submit' }, tr('Apply')), h('button', { class: 'btn', type: 'button', onclick: close }, tr('Cancel'))));
+    }
+
+    /** Password (and name, for a network that doesn't show itself). */
+    function joinForm(n) {
+      const ssid = n ? null : h('input', { type: 'text', maxlength: 32, autocomplete: 'off', spellcheck: 'false' });
+      const sec = n ? null : h('select', null, [['wpa', tr('WPA2 / WPA3 password')], ['sae', tr('WPA3 only')], ['open', tr('none (open)')]].map(([v, t]) => h('option', { value: v, text: t })));
+      const pw = h('input', { type: 'password', autocomplete: 'new-password', spellcheck: 'false' });
+      const eye = h('button', { class: 'btn', type: 'button', onclick: () => { const s = pw.type === 'password'; pw.type = s ? 'text' : 'password'; eye.textContent = s ? tr('Hide') : tr('Show'); } }, tr('Show'));
+      const pwField = field(tr('Password'), h('span', { class: 'net-pw' }, pw, eye));
+      if (sec) sec.addEventListener('change', () => { pwField.hidden = sec.value === 'open'; });
+      return h('form', { class: 'net-form', onsubmit: (e) => {
+        e.preventDefault();
+        netTarget = null;
+        const security = n ? n.security : sec.value;
+        netAct('join', { ssid: n ? n.ssid : ssid.value, security, ...(n ? {} : { hidden: true }), ...(security === 'open' ? {} : { password: pw.value }) }).then(close).catch(() => {});
+      } },
+        ssid ? h('div', { class: 'net-fields' }, field(tr('Network name (SSID)'), ssid), field(tr('Security'), sec)) : null, pwField,
+        h('div', { class: 'net-btns' }, h('button', { class: 'btn primary', type: 'submit' }, tr('Connect')), h('button', { class: 'btn', type: 'button', onclick: close }, tr('Cancel'))));
+    }
+
+    const facts = (d) => {
+      if (d.state === 'connecting') return tr('connecting…');
+      if (d.state !== 'connected') return d.type === 'lan' && !d.cable ? tr('no cable') : tr('not connected');
+      return [d.addresses[0] ? d.addresses[0].split('/')[0] : tr('no address'), d.ip.method === 'manual' ? tr('fixed') : tr('automatic'), d.dns.length ? tr('DNS {0}', [d.dns.slice(0, 2).join(', ')]) : null].filter(Boolean).join(' · ');
+    };
+
+    function draw(force) {
+      // an open form isn't replaced under the cursor
+      if (!force && inUse(body)) { waitingDraw = true; return; }
+      waitingDraw = false;
+      const n = S.network;
+      if (!n) { body.replaceChildren(h('p', { class: 'hint', style: { marginTop: 0 } }, tr('Waiting for ADI-2-Pi…'))); return; }
+      if (!n.available) { body.replaceChildren(h('p', { class: 'hint', style: { marginTop: 0 } }, n.reason || tr('Not available in this installation.'))); return; }
+      const lock = !!n.busy || !!n.pending;
+      const btn = (text, onclick, cls = '', disabled = false) => h('button', { class: `btn ${cls}`, type: 'button', disabled: lock || disabled, onclick }, text);
+      const out = [];
+      if (n.notice && !n.notice.ok) out.push(h('p', { class: 'warn-note', style: { marginTop: 0 } }, `${n.notice.what}: ${n.notice.text}`));
+      for (const d of n.devices.filter((x) => x.type === 'lan')) {
+        const key = `lan:${d.device}`;
+        out.push(h('div', { class: 'row' }, h('div', { class: 'lab' }, n.devices.filter((x) => x.type === 'lan').length > 1 ? tr('Cable ({0})', [d.device]) : tr('Cable'), h('small', null, facts(d))),
+          h('div', { class: 'ctl' }, btn(tr('Address, DNS…'), () => toggle(key, () => ipForm(d.ip.method === 'other' ? { ...d.ip, method: 'auto' } : d.ip, d, (ip) => netAct('lan', { device: d.device, ip })))))), form(key));
+      }
+      if (n.wifi.present) {
+        const w = n.devices.find((x) => x.type === 'wifi');
+        const sw = h('button', { class: 'sw', role: 'switch', type: 'button', 'aria-checked': n.wifi.enabled ? 'true' : 'false', 'aria-label': tr('Wi-Fi'), disabled: lock || n.wifi.blocked, onclick: () => { netTarget = null; act('wifi', { on: !n.wifi.enabled }); } });
+        out.push(h('div', { class: 'row' }, h('div', { class: 'lab' }, tr('Wi-Fi'), h('small', null, n.wifi.blocked ? tr('blocked on this Pi (Wi-Fi country not set? sudo raspi-config)') : !n.wifi.enabled ? tr('Off') : w && w.state === 'connected' ? `${w.network} · ${facts(w)}` : tr('not connected'))), h('div', { class: 'ctl' }, sw)));
+        if (n.wifi.enabled) {
+          const seen = new Map(n.scan.networks.map((x) => [x.ssid, x]));
+          const signal = (x) => (x ? tr('signal {0}', [x.signal >= 65 ? tr('strong') : x.signal >= 40 ? tr('good') : tr('weak')]) : null);
+          const line = (name, info, btns, on, key) => h('li', { class: `bt-dev${on ? ' on' : ''}` }, h('div', { class: 'net-line' }, h('div', { class: 'bt-name' }, h('b', null, name), h('small', null, info.filter(Boolean).join(' · '))), h('div', { class: 'net-btns' }, btns)), form(key));
+          const items = n.known.map((k) => {
+            const s = seen.get(k.ssid), key = `ip:${k.uuid}`;
+            return line(k.ssid, [k.active ? tr('connected') : tr('stored'), signal(s), s ? s.bands.join(' + ') : null, k.ip.method === 'manual' ? tr('fixed address') : null, k.auto ? null : tr('only when chosen here')], [
+              k.active ? null : btn(tr('Connect'), () => { netTarget = null; act('connect', { uuid: k.uuid }); }, 'primary'),
+              btn(tr('Address, DNS…'), () => toggle(key, () => h('div', null,
+                h('div', { class: 'row' }, h('div', { class: 'lab' }, tr('Connect by itself'), h('small', null, tr('when it is in range'))), h('div', { class: 'ctl' }, h('button', { class: 'sw', role: 'switch', type: 'button', 'aria-label': tr('Connect by itself'), 'aria-checked': k.auto ? 'true' : 'false', onclick: (e) => { const on = e.currentTarget.getAttribute('aria-checked') !== 'true'; e.currentTarget.setAttribute('aria-checked', on ? 'true' : 'false'); act('edit', { uuid: k.uuid, auto: on }); } }))),
+                ipForm(k.ip.method === 'other' ? { ...k.ip, method: 'auto' } : k.ip, k.active ? w : null, (ip) => netAct('edit', { uuid: k.uuid, ip }))))),
+              k.active ? null : btn(tr('Forget'), () => { if (confirm(tr('Forget {0}?', [k.ssid]))) act('forget', { uuid: k.uuid }); }, 'danger'),
+            ].filter(Boolean), k.active, key);
+          });
+          const other = n.scan.networks.filter((x) => !x.known).map((x) => {
+            const key = `join:${x.ssid}`, can = ['wpa', 'sae', 'open'].includes(x.security);
+            return line(x.ssid, [signal(x), x.bands.join(' + '), x.security === 'open' ? tr('open, no password') : x.security === 'sae' ? 'WPA3' : x.security === 'wpa' ? null : tr('this kind of security isn’t supported')],
+              can ? [btn(tr('Connect'), () => { if (x.security === 'open') { netTarget = null; act('join', { ssid: x.ssid, security: 'open' }); } else toggle(key, () => joinForm(x)); }, 'primary')] : [], false, key);
+          });
+          out.push(h('ul', { class: 'bt-list' }, [...items, ...other]));
+          out.push(h('div', { class: 'row' }, h('div', { class: 'lab' }, n.scan.scanning ? tr('Searching…') : tr('More networks'), n.scan.at && !other.length && !n.scan.scanning ? h('small', null, tr('no others found')) : null),
+            h('div', { class: 'ctl' }, btn(tr('Hidden network…'), () => toggle('hidden', () => joinForm(null))), btn(tr('Search'), () => act('scan'), '', n.scan.scanning))), form('hidden'));
+        }
+      }
+      out.push(h('p', { class: 'hint help' }, tr('After a change that can cut the connection, choose Keep within 2 minutes; otherwise the Pi goes back to the previous settings by itself. With cable and Wi-Fi connected, the cable is used first. A fixed address must be free in your network and outside the router’s DHCP range. Wi-Fi passwords are stored by the Pi’s NetworkManager and not shown here; this page sends them unencrypted over your network.')));
+      fill(body, ...out);
+    }
+    body.addEventListener('focusout', () => setTimeout(() => { if (waitingDraw) draw(); }, 200));
+    netSubs.add(() => draw());
+    draw();
+    const c = card(tr('Network'), body);
+    // fresh values while the card is on the page
+    const load = () => { if (S.online && !document.hidden) send({ t: 'network' }).then((m) => { netChanged(m.network); }).catch(() => {}); };
+    setTimeout(load, 50);
+    const timer = setInterval(() => { if (!c.isConnected) return clearInterval(timer); load(); }, 10000);
+    return c;
+  }
+
   function pageBridge() {
     const st = S.settings;
     // general: saved as you change it
@@ -2260,6 +2434,7 @@
       // also used otherwise (--shared): never powered off by ADI-2-Pi; UPS HAT: Raspberry Pi only
       S.bridge.shared ? null : sec(triggerCard(), { group: tr('Power'), icon: 'power', summary: () => onOff(S.trigger && S.trigger.enabled) }),
       isPi() || (S.ups && S.ups.present) ? sec(upsCard(), { group: tr('Power'), icon: 'battery', summary: () => (S.ups && S.ups.present ? (S.ups.available ? `${S.ups.percent} %` : tr('found')) : tr('not found')) }) : null,
+      S.bridge.shared ? null : sec(networkCard(), { group: tr('Network & data'), icon: 'wifi', summary: () => netSummary() }),
       sec(accessCard(), { group: tr('Network & data'), icon: 'lock', summary: () => { const a = S.settings.access || {}; return a.enabled ? (a.viewOpen ? tr('changes only') : tr('On')) : tr('Off'); } }),
       sec(mqttCard(), { group: tr('Network & data'), icon: 'home', summary: () => { const m = S.settings.mqtt || {}; return !m.enabled ? tr('Off') : S.mqtt && S.mqtt.connected ? tr('connected') : tr('On'); } }),
       sec(updatesCard(), { group: tr('Network & data'), icon: 'update', summary: () => (S.updates && S.updates.available && S.updates.latest ? tr('{0} available', [S.updates.latest.version]) : S.bridge.version) }),
@@ -3321,6 +3496,7 @@
     autoSubs.clear();
     upsSubs.clear();
     updSubs.clear();
+    netSubs.clear();
     unknownSubs.clear();
     npSubs.clear();
     if (monitoring) { monitoring = false; send({ t: 'monitor', on: false }).catch(() => {}); }

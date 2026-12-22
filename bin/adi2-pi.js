@@ -26,6 +26,7 @@ const { MqttBridge } = require('../lib/mqtt-bridge');
 const { Ups } = require('../lib/ups');
 const { Updates } = require('../lib/updates');
 const { OsUpdates } = require('../lib/osupdates');
+const { Network } = require('../lib/network');
 const { SelfUpdate } = require('../lib/selfupdate');
 const { NowPlaying } = require('../lib/nowplaying');
 const { version } = require('../package.json');
@@ -139,6 +140,9 @@ const osUpdates = args.mock
   ? new OsUpdates({ settings, dataDir, log, installed: true, uptime: 30, run: mockAptRun(), kernel: () => null, restartSelf: () => log.info('os updates: (simulated) restart for the new Node.js'), shared })
   : new OsUpdates({ settings, dataDir, log, shared });
 
+// the Pi's network through NetworkManager; simulated with --mock
+const network = new Network({ log, shared, ...(args.mock ? { run: require('../lib/network-mock').mockNetworkRun() } : {}) });
+
 // while the Pi plays, the ADI-2's outputs switch to USB (and back afterwards)
 const autoSource = audio ? new AutoSource({ dev, audio, settings, log }) : null;
 const inputPriority = new InputPriority({ dev, settings, log });
@@ -156,7 +160,7 @@ updates.on('found', (latest) => selfUpdate.autoInstall(latest, {
   enabled: () => !!(settings.get().updates || {}).auto,
   playing: () => { const a = audio && audio.status(); return !!(a && a.available && ((a.sources || []).some((x) => x.playing) || (a.outputs || []).length)); },
 }));
-const { server, wss } = createServer({ dev, settings, version, log, allowOrigins: args.allowOrigins, dataDir, shared, pi: args.mock ? true : undefined, bt, audio, receivers, autoSource, trigger, automation, streamVolume, restore, mqtt, ups, updates, osUpdates, selfUpdate, nowPlaying, inputPriority });
+const { server, wss } = createServer({ dev, settings, version, log, allowOrigins: args.allowOrigins, dataDir, shared, pi: args.mock ? true : undefined, bt, audio, receivers, autoSource, trigger, automation, streamVolume, restore, mqtt, ups, updates, osUpdates, selfUpdate, nowPlaying, inputPriority, network });
 
 server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') log.warn(`port ${port} is already in use – set another one with --port or in settings.json`);
@@ -179,6 +183,7 @@ server.listen(port, args.host, () => {
   ups.start();
   updates.start();
   osUpdates.start();
+  network.start();
   selfUpdate.start().catch(() => {});
   if (nowPlaying) nowPlaying.start();
   mqtt.start();
@@ -257,6 +262,7 @@ function shutdown() {
   ups.stop();
   updates.stop();
   osUpdates.stop();
+  network.stop();
   selfUpdate.stop();
   if (nowPlaying) nowPlaying.stop();
   mqtt.stop();

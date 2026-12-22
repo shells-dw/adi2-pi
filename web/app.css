@@ -579,3 +579,23 @@ dialog.keydlg .bad { color: var(--danger); }
   .osu-ver { grid-column: 1 / -1; }
   .osu-src { grid-row: 1; grid-column: 2; }
 }
+
+/* network */
+.netbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.netbar-text { flex: 1 1 260px; }
+.netbar-btns { display: flex; gap: 8px; }
+.netbar a { color: inherit; font-weight: 600; }
+.net-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.net-line .bt-name { flex: 1 1 150px; }
+.net-line .bt-name small { white-space: normal; }
+.net-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.net-form { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 10px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.net-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.net-fields[hidden], .net-field[hidden] { display: none; }
+.net-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; color: var(--muted); }
+.net-field input, .net-field select { width: 100%; min-width: 0; }
+.net-field small { font-size: 11px; }
+.net-pw { display: flex; gap: 6px; }
+.net-pw input { flex: 1; }
+/* a section open full-screen on the phone covers the page: the bar stays on top of it */
+html.sx-lock .netbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 90; border-top: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); padding-bottom: max(10px, env(safe-area-inset-bottom)); }

@@ -153,6 +153,14 @@ apt's own daily timers often miss a Pi that's only on with the ADI-2; this runs 
   polkit rule let it start them and restart the Pi, nothing else. Logs in `/var/log/adi2-pi/`.
 - With an access key, only clients with the key can start updates.
 
+## Rights
+
+ADI-2-Pi runs as the user `adi2pi`, not as root. A polkit rule
+(`/etc/polkit-1/rules.d/50-adi2-pi.rules`) lets this user shut down and restart the Pi, start the
+three update services, and use NetworkManager for System → *Network*. With `--shared`: only the
+ADI-2-Pi update service. Uninstalling removes the rule; addresses and networks set on the page
+stay (`nmcli connection show`; LAN: `ADI-2-Pi LAN …`).
+
 ## Network access and files
 
 The web interface loads nothing from outside. ADI-2-Pi connects out only for: the MQTT server

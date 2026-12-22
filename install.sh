@@ -396,6 +396,13 @@ polkit.addRule(function (action, subject) {
       (action.lookup("unit") == "adi2-pi-os-check.service" || action.lookup("unit") == "adi2-pi-os-upgrade.service" ||
        action.lookup("unit") == "adi2-pi-self-update.service")) return polkit.Result.YES;
 });
+// System → Network: NetworkManager – Wi-Fi on/off, search, connect, store networks and addresses, restore them when not confirmed
+polkit.addRule(function (action, subject) {
+  if (subject.user != "adi2pi") return;
+  if (action.id == "org.freedesktop.NetworkManager.enable-disable-wifi" || action.id == "org.freedesktop.NetworkManager.wifi.scan" ||
+      action.id == "org.freedesktop.NetworkManager.network-control" || action.id == "org.freedesktop.NetworkManager.settings.modify.system" ||
+      action.id == "org.freedesktop.NetworkManager.checkpoint-rollback") return polkit.Result.YES;
+});
 EOF3
 fi
 if [ "$AUDIO" -eq 1 ]; then

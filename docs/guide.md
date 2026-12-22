@@ -14,7 +14,7 @@
 | Streaming | Network receivers |
 | Scenes & Actions | Sleep timer, input priority, headphone profiles, scenes, actions |
 | Headphone EQ | [Headphone EQ Generator](eq-generator.md) |
-| System | Name, language, volume limits, shutdown with the ADI-2, UPS, access key, MQTT, updates, backup, the Pi's state (temperature, load, memory, power supply) |
+| System | Name, language, volume limits, shutdown with the ADI-2, UPS, network, access key, MQTT, updates, backup, the Pi's state (temperature, load, memory, power supply) |
 | Debug | Enabled under System: changes sent to the unit and their origin, unknown parameters, MIDI monitor, status recorder |
 
 Explanations sit behind the ⓘ next to a section title. Volume knobs: drag (Shift = fine),
@@ -163,6 +163,22 @@ System → *UPS HAT* shows power source, battery level, voltage and current. *Sh
 (on by default): after a set time on battery, or earlier at a set level (default 10 %). The (E)
 switches off at the end and starts the Pi when power returns; the others keep the halted Pi on
 battery until power is switched off and on.
+
+## Network
+
+System → *Network* (Raspberry Pi OS and other systems with NetworkManager; not with `--shared`):
+
+- **Cable** and each stored Wi-Fi network: address by DHCP or fixed (address, netmask, router), own
+  DNS servers, IPv6 on/off.
+- **Wi-Fi:** on/off, search, connect, hidden networks, forget; *Connect by itself* per network. The
+  network chosen last is preferred when several are in range. WPA2, WPA3 and open networks.
+- **Keep:** after a change that can cut the connection the page asks whether to keep it. Without an
+  answer within 2 minutes the Pi goes back to the previous settings. After a new address, open the
+  page there (or by the Pi's name) and choose *Keep*.
+- Wi-Fi can't be switched off while it is the only connection.
+- 5 GHz needs the Wi-Fi country (`sudo raspi-config` → Localisation).
+
+Without an access key, everyone in the network can change this.
 
 ## Backup, access key, MQTT
 

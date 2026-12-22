@@ -108,7 +108,7 @@ Standard WebSocket libraries answer by themselves.
 |---|---|---|
 | `hello` | `api`, `access`, `bridge {name, version, host, auth, viewOpen, pi, shared, uptime, system}`, `device` | on connect (`auth`: an access key is set; `access`: `full`, or `read` when the connection has no valid key and `viewOpen` lets it read; `uptime`: seconds ADI-2-Pi has been running; `system`: the computer – `{ uptime, temperature (CPU, °C), cpu (% busy since the previous read), load [1, 5, 15 min], cpus, memory { total, used }, storage { total, free } (bytes, the data folder's file system), power }`, `power` on a Raspberry Pi: `{ now, occurred }`, each `{ underVoltage, frequencyCapped, throttled, softTemperatureLimit }` (firmware flags; `occurred` since the start); values the system doesn't report are `null`; `pi`: runs on a Raspberry Pi; `shared`: installed with `--shared` – `trigger` and `osUpdates` are unavailable and refused with 409, the UPS doesn't shut down) |
 | `access` | `access` (`full` / `read`) | the connection's access changed because the key or `viewOpen` setting changed |
-| `state` | `device`, `p {"addr.idx": value}`, `setups [9 names]`, `eqPresets [20]`, `unitStatus`, `statusInfo`, `silences`, `bluetooth`, `streaming`, `routing`, `inputPriority`, `trigger`, `automation`, `mqtt`, `ups`, `updates`, `osUpdates`, `selfUpdate`, `nowplaying` | on connect, on `get` |
+| `state` | `device`, `p {"addr.idx": value}`, `setups [9 names]`, `eqPresets [20]`, `unitStatus`, `statusInfo`, `silences`, `bluetooth`, `streaming`, `routing`, `inputPriority`, `trigger`, `automation`, `mqtt`, `ups`, `updates`, `osUpdates`, `selfUpdate`, `nowplaying`, `network` | on connect, on `get` |
 | `settings` | `settings` | on connect and when settings change |
 | `p` | `p {"addr.idx": value}`, `origin` | values changed. `origin`: `device` = on the unit (knob, remote, read-back), `client` = through the bridge, `auto` = the bridge switching outputs to USB while the Pi plays, `input` = input priority, `bridge` = Loopback for Bluetooth out, `scene` / `rule` = a scene applied by a client / by an action, `profile` = a headphone profile applied, `sleep` = sleep timer, `start` = start volume, `stream` = volume of an AirPlay/Spotify sender, `restore` = restore from a backup, `mqtt` = MQTT command |
 | `device` | `device` | ADI-2 connected / identified / ready / gone |
@@ -124,6 +124,7 @@ Standard WebSocket libraries answer by themselves.
 | `ups` | `ups` | UPS HAT readings or settings changed (see below) |
 | `nowplaying` | `nowplaying` | title, artist, play state of what the Pi plays changed (see below) |
 | `updates` | `updates` | update check switched, started or finished (see below) |
+| `network` | `network` | the Pi's network changed, or a change was applied, confirmed or undone (see below) |
 | `osUpdates` | `osUpdates` | system updates: mode changed, check or install started or finished (see below) |
 | `selfUpdate` | `selfUpdate` | install from a file: release staged, installing, finished |
 | `sleep` | `sleep` | sleep timer started, fading, ended or cancelled (`null` = off; see below) |
@@ -271,6 +272,7 @@ While the unit is not connected or not answering, sets are refused with 409.
 | `GET /api/mqtt` | | MQTT connection `{ enabled, connected, error, topic }` |
 | `GET /api/ups` / `POST /api/ups` | – / `{ shutdown?, delaySec?, lowPct?, cancel? }` | UPS HAT (see below) |
 | `GET /api/updates` / `POST /api/updates` | – / `{ check?, now? }` | update check (see below) |
+| `GET /api/network` / `POST /api/network` | – / `{ action, … }` | the Pi's network (see below) |
 | `GET /api/osupdates` / `POST /api/osupdates` | – / `{ mode?, action? }` | system updates (see below) |
 | `GET /api/selfupdate` / `POST /api/selfupdate` | – / `{ action: 'install' \| 'discard' }` | install from a file (see below) |
 | `POST /api/selfupdate/upload` | the release archive (`Content-Type: application/octet-stream`), header `X-ADI2PI-Signature`: the signature (base64) | checks and stages a release |
@@ -606,6 +608,55 @@ release is published. With `check` off, no request is made unless `now` is sent.
 - After an install that replaced Node.js the bridge exits; systemd starts it on the new version.
 - The last result is kept in `<data>/os-updates.json`.
 
+## Network
+
+The Pi's network through NetworkManager. `{ "t": "network" }` or `GET /api/network` reads it;
+`available` is `false` with a `reason` without NetworkManager, with `--shared`, or when the
+installer hasn't been run again since 1.1.10.
+
+```jsonc
+{
+  "available": true, "reason": null,
+  "wifi": { "present": true, "enabled": true, "blocked": false },
+  "devices": [
+    { "device": "eth0", "type": "lan", "state": "connected",     // connected | connecting | disconnected | unavailable
+      "cable": true, "mac": "DC:A6:32:…", "uuid": "…", "network": null,
+      "addresses": ["192.168.1.40/24"], "addresses6": [], "gateway": "192.168.1.1", "dns": ["192.168.1.1"],   // in use now
+      "ip": { "method": "auto", "address": null, "gateway": null, "dns": [], "ipv6": "auto" } }               // as set
+  ],
+  "known": [{ "uuid": "…", "ssid": "Home", "active": false, "auto": true, "priority": 0, "hidden": false, "security": "wpa", "ip": { … } }],
+  "scan": { "at": 1793000000000, "scanning": false, "networks": [
+    { "ssid": "Home", "signal": 71, "security": "wpa", "bands": ["2.4 GHz", "5 GHz"], "known": "…", "inUse": true } ] },   // security: wpa | sae | open | wep | enterprise
+  "busy": null,       // the change being applied
+  "pending": null,    // { what, until (the Pi's clock), leftSec, address }: waiting for keep or undo
+  "notice": null      // { ok, what, text, at }: how the last change ended
+}
+```
+
+```jsonc
+{ "t": "network", "action": "wifi", "on": false }
+{ "t": "network", "action": "scan" }                                             // the result comes as a broadcast
+{ "t": "network", "action": "join", "ssid": "Home", "password": "…" }            // hidden?: true, security?: wpa | sae | open
+{ "t": "network", "action": "connect" | "forget", "uuid": "…" }                  // a known network
+{ "t": "network", "action": "edit", "uuid": "…", "auto": true, "ip": { … } }     // auto: connect by itself
+{ "t": "network", "action": "lan", "device": "eth0",
+  "ip": { "method": "manual", "address": "192.168.1.20/24", "gateway": "192.168.1.1", "dns": ["192.168.1.1"], "ipv6": "auto" } }
+{ "t": "network", "action": "keep" }                                             // or "undo"
+```
+
+- `ip`: `method` `auto` (DHCP) or `manual`; `dns` (at most 4, IPv4 or IPv6) replaces the servers
+  from the router, `[]` uses those; `ipv6` `auto` or `off`.
+- Changes that can cut the connection (`wifi` off, `join`, `connect`, `lan` with a cable, `ip` of
+  the network in use) are answered at once with `busy` and applied afterwards. Then `pending` is
+  set: without `keep` before `until` (2 minutes) the previous settings come back. NetworkManager
+  does that by itself (checkpoint), also when the bridge isn't running; only the Wi-Fi switch
+  needs the bridge for it.
+- A failed change is undone at once; `notice.text` says why.
+- Refused with 409: a change while another is applied or pending, switching Wi-Fi off when it is
+  the only connection, forgetting the network in use.
+- LAN settings are stored in a NetworkManager profile of their own (`ADI-2-Pi LAN eth0`), the
+  system's profile stays as it is. Passwords are never returned.
+
 ## Install from a file
 
 ```jsonc
@@ -795,7 +846,9 @@ hosted elsewhere can be allowed with `--allow-origin https://example.org`.
 
 Without an access key this is no complete protection: a page can make its requests appear as
 `Origin: null`, or reach the Pi under a name of its own (DNS rebinding). With a key set, neither
-gets in.
+gets in. Changes to the network are refused in both cases also without a key: they need a page
+opened by the Pi's IP address or a local name (`.local`, `.lan`, `.home`, `.fritz.box` …), or a
+client that sends no `Origin`.
 
 ## Writing a client
 

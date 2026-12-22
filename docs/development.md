@@ -35,6 +35,7 @@ lib/mqtt.js, mqtt-bridge.js  MQTT client, entities, Home Assistant discovery
 lib/updates.js          update check (GitHub releases)
 lib/selfupdate.js       installing releases; lib/release-verify.js checks signatures
 lib/osupdates.js        system updates (apt) through root services
+lib/network.js          the Pi's network through NetworkManager; lib/network-mock.js simulated
 lib/usb-audio.js        sample rate via the USB playback device (without audio service)
 lib/eq-data.js          headphone data: bundled files, update on request
 lib/mock-adi.js         simulated unit; lib/bt-mock.js simulated Bluetooth, audio, receivers
