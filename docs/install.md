@@ -170,6 +170,6 @@ Headphone EQ Generator's *Check for updated headphone data* (`api.github.com`,
 `--with-*`, GitHub, raspotify or Roon's server.
 
 Written on the Pi: `/var/lib/adi2-pi/settings.json` (on change; scenes, actions, access key hash,
-MQTT password), downloaded headphone data in `/var/lib/adi2-pi/eq`, the audio service's state in
+MQTT password), HTTPS keys and certificates in `/var/lib/adi2-pi/tls`, downloaded headphone data in `/var/lib/adi2-pi/eq`, the audio service's state in
 `/var/lib/adi2-pi/audio-state`, the AirPlay metadata pipe, and with Roon its ALSA configuration.
 The unit's settings are not stored on the Pi.

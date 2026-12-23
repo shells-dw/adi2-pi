@@ -258,6 +258,7 @@
         if (m.selfUpdate) { S.selfUpdate = m.selfUpdate; for (const fn of updSubs) fn(); }
         if (m.nowplaying) S.nowplaying = m.nowplaying;
         if (m.network) { netChanged(m.network); }
+        if (m.https) { S.https = m.https; for (const fn of httpsSubs) fn(); }
         for (const fn of npSubs) fn();
         for (const fn of autoSubs) fn();
         for (const fn of rtSubs) fn();
@@ -309,6 +310,7 @@
       case 'restore': S.restore = m.restore; for (const fn of autoSubs) fn(); break;
       case 'ups': S.ups = m.ups; for (const fn of upsSubs) fn(); break;
       case 'network': netChanged(m.network); break;
+      case 'https': S.https = m.https; for (const fn of httpsSubs) fn(); break;
       case 'updates': S.updates = m.updates; for (const fn of updSubs) fn(); break;
       case 'osUpdates': S.osUpdates = m.osUpdates; for (const fn of updSubs) fn(); break;
       case 'selfUpdate': S.selfUpdate = m.selfUpdate; for (const fn of updSubs) fn(); break;
@@ -581,6 +583,7 @@
     update: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5',
     backup: 'M12 3v12M7 10l5 5 5-5M4 21h16',
     package: 'M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8',
+    shield: 'M12 3l8 3v6c0 4.6-3.2 7.8-8 9-4.8-1.2-8-4.4-8-9V6zM9 12l2 2 4-4',
     lock: 'M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V7a4 4 0 0 1 8 0v4',
     home: 'M3 11 12 3l9 8M5 10v10h14V10',
     tool: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z',
@@ -713,7 +716,7 @@
     }
     // the summaries follow the state
     const refresh = () => { if (root.isConnected && cards.length) drawList(); };
-    for (const set_ of [settingsSubs, statusSubs, autoSubs, ipSubs, upsSubs, updSubs, netSubs, npSubs, rtSubs, btSubs, rxSubs, trSubs]) set_.add(() => { clearTimeout(refresh.t); refresh.t = setTimeout(refresh, 120); });
+    for (const set_ of [settingsSubs, statusSubs, autoSubs, ipSubs, upsSubs, updSubs, netSubs, httpsSubs, npSubs, rtSubs, btSubs, rxSubs, trSubs]) set_.add(() => { clearTimeout(refresh.t); refresh.t = setTimeout(refresh, 120); });
     return { el: root, set, close };
   }
 
@@ -2223,10 +2226,11 @@
 
   // ------------------------------------------------------------------ network (lib/network.js)
   const netSubs = new Set();
+  const httpsSubs = new Set();
   let netTarget = null;   // the address asked for last (the page may lose the Pi before it hears back)
   let netTick = null;
   const netAct = (action, extra = {}) => send({ t: 'network', action, ...extra }).then((m) => { netChanged(m.network); });
-  const pageAt = (address) => `http://${address}${location.port ? `:${location.port}` : ''}/#bridge`;
+  const pageAt = (address) => `${location.protocol}//${address}${location.port ? `:${location.port}` : ''}/#bridge`;
   function netChanged(n) {
     // by the seconds left, not by the Pi's clock (it may be wrong, e.g. without internet)
     S.network = n && n.pending ? { ...n, pending: { ...n.pending, until: Date.now() + n.pending.leftSec * 1000 } } : n;
@@ -2376,7 +2380,7 @@
             h('div', { class: 'ctl' }, btn(tr('Hidden network…'), () => toggle('hidden', () => joinForm(null))), btn(tr('Search'), () => act('scan'), '', n.scan.scanning))), form('hidden'));
         }
       }
-      out.push(h('p', { class: 'hint help' }, tr('After a change that can cut the connection, choose Keep within 2 minutes; otherwise the Pi goes back to the previous settings by itself. With cable and Wi-Fi connected, the cable is used first. A fixed address must be free in your network and outside the router’s DHCP range. Wi-Fi passwords are stored by the Pi’s NetworkManager and not shown here; this page sends them unencrypted over your network.')));
+      out.push(h('p', { class: 'hint help' }, tr('After a change that can cut the connection, choose Keep within 2 minutes; otherwise the Pi goes back to the previous settings by itself. With cable and Wi-Fi connected, the cable is used first. A fixed address must be free in your network and outside the router’s DHCP range. Wi-Fi passwords are stored by the Pi’s NetworkManager and not shown here.'), location.protocol === 'https:' ? null : ` ${tr('This page sends them unencrypted over your network – with HTTPS it doesn’t.')}`));
       fill(body, ...out);
     }
     body.addEventListener('focusout', () => setTimeout(() => { if (waitingDraw) draw(); }, 200));
@@ -2390,13 +2394,102 @@
     return c;
   }
 
+  /** This Pi's address over plain HTTP (the page may be open over HTTPS). */
+  function httpAddress(scheme = 'http') {
+    if (location.protocol === 'http:') return `${scheme}://${location.host}`;
+    const p = (S.https && S.https.httpPort) || 80;
+    return `${scheme}://${location.hostname}${p === 80 ? '' : `:${p}`}`;
+  }
+  const httpsAddress = (port) => `https://${location.hostname}${port === 443 ? '' : `:${port}`}`;
+
+  /** System → HTTPS: on/off, port, which devices get in, the Pi's own or an imported certificate. */
+  function httpsCard() {
+    const secure = location.protocol === 'https:';
+    const body = h('div');
+    const c = card(tr('HTTPS'), body);
+    let importing = false, busy = false, waiting = false;
+    const row = (label, small, ...ctl) => h('div', { class: 'row' }, h('div', { class: 'lab' }, label, small ? h('small', null, small) : null), h('div', { class: 'ctl' }, ...ctl));
+    const btn = (label, onclick, cls = '') => h('button', { class: `btn ${cls}`, disabled: busy, onclick }, label);
+    const save = (patch) => send({ t: 'settings', patch: { https: patch } });
+    const toggle = (label, on, onclick) => h('button', { class: 'sw', role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': label, onclick });
+    const day = (ms) => new Date(ms).toLocaleDateString([], { dateStyle: 'medium' });
+    const act = (msg, done) => {
+      busy = true; draw(true);
+      return send({ t: 'https', ...msg }).then((m) => { S.https = m.https; importing = false; toast(done); }).catch(() => {}).finally(() => { busy = false; draw(true); });
+    };
+    // the page is open over the connection that is about to change
+    const moveTo = (address) => setTimeout(() => { location.href = `${address}/#bridge`; }, 1500);
+
+    function importForm() {
+      const files = h('input', { type: 'file', multiple: true, accept: '.pem,.crt,.cer,.key,.p12,.pfx', 'aria-label': tr('Certificate and key files') });
+      const pass = h('input', { type: 'password', autocomplete: 'off', placeholder: tr('if there is one'), 'aria-label': tr('Password of the key') });
+      const go = async () => {
+        if (!files.files.length) return toast(tr('Choose the certificate and its key.'));
+        const list = [...files.files];
+        if (list.some((f) => f.size > 65536)) return toast(tr('A file is too large for a certificate.'));
+        const data = await Promise.all(list.map((f) => f.arrayBuffer().then((b) => btoa(String.fromCharCode(...new Uint8Array(b))))));
+        act({ action: 'import', files: data, ...(pass.value ? { passphrase: pass.value } : {}) }, tr('Certificate imported'));
+      };
+      return h('div', { class: 'https-import' },
+        row(tr('Files'), tr('certificate and key: .pem, .crt, .key, or .p12 / .pfx'), files),
+        row(tr('Password of the key'), null, pass),
+        secure ? null : h('p', { class: 'hint' }, tr('This page is open over HTTP: the key would be sent unencrypted. Open it over HTTPS first.')),
+        h('div', { class: 'inline', style: { justifyContent: 'flex-end' } }, btn(tr('Cancel'), () => { importing = false; draw(true); }), btn(tr('Import'), go, 'primary')));
+    }
+
+    function draw(force) {
+      const a = document.activeElement;
+      if (!force && a && body.contains(a) && a.tagName === 'INPUT') { waiting = true; return; }
+      if (!force && importing) return;
+      waiting = false;
+      const x = S.https || {}, st = S.settings.https || {}, cert = x.certificate;
+      const state = !st.enabled ? tr('off') : x.running ? tr('on') : x.error ? tr('not running: {0}', [x.error]) : tr('starting…');
+      const out = [row(tr('Encrypted access'), state, toggle(tr('HTTPS'), st.enabled, () => {
+        if (st.enabled && secure && !confirm(tr('This page is open over HTTPS and continues over HTTP. Switch HTTPS off?'))) return;
+        save({ enabled: !st.enabled }).then(() => { if (st.enabled && secure) moveTo(httpAddress()); }).catch(() => {});
+      }))];
+      if (st.enabled) {
+        const address = httpsAddress(x.activePort || st.port);
+        if (x.running) out.push(row(tr('Address'), null, secure ? h('code', null, address) : h('a', { href: `${address}/#bridge` }, address)));
+        const port = h('input', { type: 'number', min: 1, max: 65535, value: st.port, 'aria-label': tr('Port') });
+        port.addEventListener('change', () => save({ port: Number(port.value) }).then(() => { if (secure) moveTo(httpsAddress(Number(port.value))); }).catch(() => { port.value = st.port; }));
+        out.push(row(tr('Port'), null, port),
+          row(tr('Open the page over HTTPS'), tr('browsers that use the HTTP address are sent on; apps are not'), toggle(tr('Open the page over HTTPS'), st.redirect, () => save({ redirect: !st.redirect }).catch(() => {}))),
+          row(tr('Allow older devices'), st.fallback ? tr('TLS 1.2 and classical key exchange are allowed too') : tr('only TLS 1.3 with post-quantum key exchange gets in'), toggle(tr('Allow older devices'), st.fallback, () => save({ fallback: !st.fallback }).catch(() => {}))));
+        if (cert) {
+          const soon = cert.validUntil - Date.now() < 30 * 86400000;
+          out.push(h('div', { class: 'https-cert' },
+            row(tr('Certificate'), cert.imported ? (cert.issuer ? tr('imported, issued by {0}', [cert.issuer]) : tr('imported')) : tr('made by this Pi'), h('span', { class: cert.imported && soon ? 'warn' : '' }, tr('valid until {0}', [day(cert.validUntil)]))),
+            h('div', { class: 'https-fp' }, h('small', null, tr('Valid for')), h('span', null, [...cert.names, ...cert.addresses].filter((n) => n !== 'localhost' && n !== '127.0.0.1').join(', ') || '–')),
+            h('div', { class: 'https-fp' }, h('small', null, tr('Fingerprint (SHA-256)')), h('code', null, cert.fingerprint)),
+            cert.ca ? h('div', { class: 'https-fp' }, h('small', null, tr('Fingerprint of the certificate to install')), h('code', null, cert.ca.fingerprint)) : null));
+          if (importing) out.push(importForm());
+          else {
+            out.push(h('div', { class: 'inline https-btns' },
+              cert.ca ? h('a', { class: 'btn', href: '/api/https/adi2-pi.crt' }, tr('Certificate to install')) : null,
+              btn(cert.imported ? tr('Import another…') : tr('Import your own…'), () => { importing = true; draw(true); }),
+              cert.imported ? btn(tr('Remove imported'), () => { if (confirm(tr('Use the Pi’s own certificate again?'))) act({ action: 'remove' }, tr('Imported certificate removed')); }, 'danger')
+                : btn(tr('New certificate'), () => { if (confirm(tr('Create a new certificate? Devices that trust the present one have to install or accept the new one.'))) act({ action: 'renew' }, tr('New certificate created')); }, 'danger')));
+          }
+        }
+      }
+      out.push(h('p', { class: 'hint help' }, tr('Encrypts passwords and everything else between this page and the Pi. HTTP stays available, for the Stream Deck plugin among others. Browsers warn about the Pi’s own certificate until it is accepted or “Certificate to install” is installed as a trusted certificate authority on the device. It is only good for names and addresses in a home network. If a browser can’t open the page over HTTPS: {0}', [`${httpAddress()}/?http`])));
+      fill(body, ...out);
+    }
+    body.addEventListener('focusout', () => setTimeout(() => { if (waiting) draw(); }, 200));
+    httpsSubs.add(() => draw());
+    settingsSubs.add(() => draw());
+    draw();
+    return c;
+  }
+
   function pageBridge() {
     const st = S.settings;
     // general: saved as you change it
     const general = card(tr('ADI-2-Pi'));
     const nameIn = h('input', { type: 'text', value: st.name, maxlength: 40, 'aria-label': tr('Name') });
     nameIn.addEventListener('change', () => { if (nameIn.value.trim()) autosave(general, { name: nameIn.value.trim() }); });
-    const api = tr('ws://{0}/ws', [location.host]);
+    const api = `${httpAddress('ws')}/ws`;
     const copy = h('button', { class: 'icon-btn', 'aria-label': tr('Copy'), title: tr('Copy'), onclick: () => { (navigator.clipboard ? navigator.clipboard.writeText(api) : Promise.reject()).then(() => toast(tr('Copied'))).catch(() => toast(api)); } }, icon('copy', 14));
     general.append(
       h('div', { class: 'row' }, h('div', { class: 'lab' }, tr('Name')), h('div', { class: 'ctl' }, nameIn)),
@@ -2436,6 +2529,7 @@
       isPi() || (S.ups && S.ups.present) ? sec(upsCard(), { group: tr('Power'), icon: 'battery', summary: () => (S.ups && S.ups.present ? (S.ups.available ? `${S.ups.percent} %` : tr('found')) : tr('not found')) }) : null,
       S.bridge.shared ? null : sec(networkCard(), { group: tr('Network & data'), icon: 'wifi', summary: () => netSummary() }),
       sec(accessCard(), { group: tr('Network & data'), icon: 'lock', summary: () => { const a = S.settings.access || {}; return a.enabled ? (a.viewOpen ? tr('changes only') : tr('On')) : tr('Off'); } }),
+      sec(httpsCard(), { group: tr('Network & data'), icon: 'shield', summary: () => { const x = S.https || {}; return !(S.settings.https || {}).enabled ? tr('Off') : x.running ? tr('On') : x.error ? tr('not running') : tr('starting…'); } }),
       sec(mqttCard(), { group: tr('Network & data'), icon: 'home', summary: () => { const m = S.settings.mqtt || {}; return !m.enabled ? tr('Off') : S.mqtt && S.mqtt.connected ? tr('connected') : tr('On'); } }),
       sec(updatesCard(), { group: tr('Network & data'), icon: 'update', summary: () => (S.updates && S.updates.available && S.updates.latest ? tr('{0} available', [S.updates.latest.version]) : S.bridge.version) }),
       S.bridge.shared ? null : sec(osUpdatesCard(), { group: tr('Network & data'), icon: 'package', summary: () => osUpdatesSummary() }),
@@ -3415,7 +3509,7 @@
       h('div', { class: 'inline', style: { marginTop: '8px' } }, inp,
         h('button', { class: 'btn primary', onclick: () => { if (inp.value.length < 6) return toast(tr('At least 6 characters.')); setKey(inp.value); } }, on ? tr('Change') : tr('Set')),
         on ? h('button', { class: 'btn danger', onclick: () => { if (confirm(tr('Remove the access key?'))) setKey(''); } }, tr('Remove')) : null),
-      h('p', { class: 'hint help' }, tr('With a key, the web page, apps and the Stream Deck plugin need it (HTTP header X-ADI2PI-Key or Authorization: Bearer, WebSocket ?key=). Each browser asks once and remembers it. Programs on the Pi itself don’t need it. The connection is plain HTTP: the key keeps others on the network out, it doesn’t encrypt anything.')));
+      h('p', { class: 'hint help' }, tr('With a key, the web page, apps and the Stream Deck plugin need it (HTTP header X-ADI2PI-Key or Authorization: Bearer, WebSocket ?key=). Each browser asks once and remembers it. Programs on the Pi itself don’t need it. The key keeps others on the network out; only HTTPS encrypts the connection.')));
   }
 
   function mqttCard() {
@@ -3497,6 +3591,7 @@
     upsSubs.clear();
     updSubs.clear();
     netSubs.clear();
+    httpsSubs.clear();
     unknownSubs.clear();
     npSubs.clear();
     if (monitoring) { monitoring = false; send({ t: 'monitor', on: false }).catch(() => {}); }

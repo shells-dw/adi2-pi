@@ -245,7 +245,7 @@ export DEBIAN_FRONTEND=noninteractive
 if command -v fuser >/dev/null 2>&1 && fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock >/dev/null 2>&1; then
   say "another package update is running – waiting for it to finish…"
 fi
-PKGS="avahi-daemon alsa-utils"   # Node.js below
+PKGS="avahi-daemon alsa-utils openssl"   # Node.js below
 [ "$IS_PI" -eq 1 ] && PKGS="$PKGS gpiod i2c-tools"   # ADI-2 trigger on a GPIO, UPS HAT (both optional)
 # audio: PipeWire + WirePlumber (Bluetooth codecs SBC/SBC-XQ, aptX/aptX HD, LDAC come with
 # libspa-0.2-bluetooth), BlueZ, and Python's D-Bus bindings for pairing

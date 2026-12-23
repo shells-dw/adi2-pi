@@ -599,3 +599,13 @@ dialog.keydlg .bad { color: var(--danger); }
 .net-pw input { flex: 1; }
 /* a section open full-screen on the phone covers the page: the bar stays on top of it */
 html.sx-lock .netbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 90; border-top: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+
+/* System → HTTPS */
+.https-fp { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; font-size: 12px; overflow-wrap: anywhere; }
+.https-fp small { color: var(--muted); }
+.https-fp code { font-size: 11px; }
+.https-btns { flex-wrap: wrap; justify-content: flex-end; margin-top: 10px; }
+.https-btns a.btn { text-decoration: none; }
+.https-import { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 4px; }
+.https-import input[type=file] { max-width: 100%; }
+.https-cert .warn { color: var(--warn); }

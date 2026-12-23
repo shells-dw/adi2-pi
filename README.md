@@ -16,7 +16,7 @@ Pro SE / Pro EX). Runs on a Raspberry Pi connected to the unit by USB, or on ano
 - **Headphone EQ Generator:** a parametric EQ for your headphones from oratory1990's measurements
   ([docs/eq-generator.md](docs/eq-generator.md)).
 - **Shutdown with the ADI-2** (USB or its 12 V trigger, which also starts the Pi again), UPS HAT,
-  backup, access key, signed updates from the page.
+  backup, access key, HTTPS, network settings, signed updates from the page.
 
 <img src="docs/screenshots/overview.webp" alt="Overview: signal path, sources and outputs, volume knobs">
 

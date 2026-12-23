@@ -3,7 +3,8 @@
 One API for the web page, the Stream Deck plugin and apps. Everything the page can do goes
 through this API.
 
-- **Base URL:** `http://<pi>.local` (port 80 unless installed with another port)
+- **Base URL:** `http://<pi>.local` (port 80 unless installed with another port);
+  with HTTPS on also `https://<pi>.local` ([HTTPS](#https))
 - **Discovery:** mDNS/Bonjour service `_adi2._tcp`, TXT `path=/ws`, `api=1`
 - **Security:** local network only; optional access key. Browser requests from other web sites
   are refused (see [Security](#security)).
@@ -124,6 +125,7 @@ Standard WebSocket libraries answer by themselves.
 | `ups` | `ups` | UPS HAT readings or settings changed (see below) |
 | `nowplaying` | `nowplaying` | title, artist, play state of what the Pi plays changed (see below) |
 | `updates` | `updates` | update check switched, started or finished (see below) |
+| `https` | `https` | HTTPS started, stopped, failed, or has another certificate (see below) |
 | `network` | `network` | the Pi's network changed, or a change was applied, confirmed or undone (see below) |
 | `osUpdates` | `osUpdates` | system updates: mode changed, check or install started or finished (see below) |
 | `selfUpdate` | `selfUpdate` | install from a file: release staged, installing, finished |
@@ -273,6 +275,8 @@ While the unit is not connected or not answering, sets are refused with 409.
 | `GET /api/ups` / `POST /api/ups` | – / `{ shutdown?, delaySec?, lowPct?, cancel? }` | UPS HAT (see below) |
 | `GET /api/updates` / `POST /api/updates` | – / `{ check?, now? }` | update check (see below) |
 | `GET /api/network` / `POST /api/network` | – / `{ action, … }` | the Pi's network (see below) |
+| `GET /api/https` / `POST /api/https` | – / `{ action, … }` | HTTPS and its certificate (see below) |
+| `GET /api/https/adi2-pi.crt`, `.pem` | | the CA certificate to install (DER, PEM); no access key needed |
 | `GET /api/osupdates` / `POST /api/osupdates` | – / `{ mode?, action? }` | system updates (see below) |
 | `GET /api/selfupdate` / `POST /api/selfupdate` | – / `{ action: 'install' \| 'discard' }` | install from a file (see below) |
 | `POST /api/selfupdate/upload` | the release archive (`Content-Type: application/octet-stream`), header `X-ADI2PI-Signature`: the signature (base64) | checks and stages a release |
@@ -657,6 +661,35 @@ installer hasn't been run again since 1.1.10.
 - LAN settings are stored in a NetworkManager profile of their own (`ADI-2-Pi LAN eth0`), the
   system's profile stays as it is. Passwords are never returned.
 
+## HTTPS
+
+The same API over TLS on a second port (`https://`, `wss://`). Switched with `settings.https`:
+`{ enabled, port (443), redirect, fallback }`. `hello.bridge.https` and `/api/info` name the port
+while it runs, else `null`. `{ "t": "https" }` or `GET /api/https`:
+
+```jsonc
+{ "enabled": true, "port": 443, "redirect": false, "fallback": false,
+  "running": true, "activePort": 443, "httpPort": 80, "error": null,
+  "postQuantum": true,                           // this Node.js can do it
+  "certificate": { "names": ["adi2-pi.local", …], "addresses": ["192.168.1.5", …],
+    "fingerprint": "AB:CD:…", "validUntil": 1864000000000,      // SHA-256, ms
+    "imported": false, "issuer": null,           // issuer: of an imported one
+    "ca": { "fingerprint": "…", "validUntil": 2108000000000 } } }   // null when imported
+
+{ "t": "https", "action": "renew" }              // new CA and certificate
+{ "t": "https", "action": "import", "files": ["<base64>", …], "passphrase": "…" }  // PEM, DER or PKCS #12; at most 6
+{ "t": "https", "action": "remove" }             // back to the Pi's own
+```
+
+- By default only TLS 1.3 with X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024;
+  `fallback` adds TLS 1.2, X25519, P-256 and P-384. Without post-quantum support in Node.js and
+  without `fallback`, HTTPS doesn't start (`error`).
+- Clients trust the CA (`curl --cacert adi2-pi.pem https://adi2-pi.local/api/state`) or pin a
+  fingerprint. The server certificate changes with a new address or host name and before it ends;
+  its key stays the same until `renew`.
+- `redirect` only affects page requests of browsers (`Accept: text/html`), never `/api` or `/ws`.
+- Private keys are never returned. The actions need HTTPS to be on (409).
+
 ## Install from a file
 
 ```jsonc
@@ -818,13 +851,13 @@ that disappear get an empty config.
 Without an access key, anyone on your network can control the unit, like with the IR remote.
 
 **Access key** (`settings.access`, System tab): with a key set, every request except
-`GET /api/info` needs it – HTTP header `X-ADI2PI-Key: <key>` or `Authorization: Bearer <key>`,
+`GET /api/info` and the CA certificate needs it – HTTP header `X-ADI2PI-Key: <key>` or `Authorization: Bearer <key>`,
 or `?key=<key>` in the URL (the only way for a browser WebSocket: `ws://<host>/ws?key=<key>`).
 Without it: HTTP 401; a WebSocket gets `{ t: "err", status: 401 }` and is closed with code 4401.
 Ten wrong keys from one address within a minute lock it out for a minute (429 / 4429). When the
 key changes, open WebSockets without the new key are closed (4401). Requests from the Pi itself
 (127.0.0.1, ::1) don't need it. The key is stored as a salted SHA-256 hash. It doesn't encrypt
-the connection (plain HTTP).
+the connection; [HTTPS](#https) does.
 
 **Reads without the key** (`access.viewOpen`, System → *Needed for: changes only*): `GET`
 requests other than `/api/backup` and WebSocket connections work without the key; `hello.bridge`

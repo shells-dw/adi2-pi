@@ -14,7 +14,7 @@
 | Streaming | Network receivers |
 | Scenes & Actions | Sleep timer, input priority, headphone profiles, scenes, actions |
 | Headphone EQ | [Headphone EQ Generator](eq-generator.md) |
-| System | Name, language, volume limits, shutdown with the ADI-2, UPS, network, access key, MQTT, updates, backup, the Pi's state (temperature, load, memory, power supply) |
+| System | Name, language, volume limits, shutdown with the ADI-2, UPS, network, access key, MQTT, HTTPS, updates, backup, the Pi's state (temperature, load, memory, power supply) |
 | Debug | Enabled under System: changes sent to the unit and their origin, unknown parameters, MIDI monitor, status recorder |
 
 Explanations sit behind the ⓘ next to a section title. Volume knobs: drag (Shift = fine),
@@ -180,14 +180,46 @@ System → *Network* (Raspberry Pi OS and other systems with NetworkManager; not
 
 Without an access key, everyone in the network can change this.
 
+## HTTPS
+
+System → *HTTPS* (off by default) serves the page and the API encrypted on a second port (443).
+HTTP stays available: apps and the Stream Deck plugin keep their address.
+
+- **Certificate:** the Pi makes its own, so browsers warn at first. Either accept it (compare the
+  fingerprint with the one in `journalctl -u adi2-pi`), or install *Certificate to install* once
+  per device, which removes the warning:
+
+  | Device | Where |
+  |---|---|
+  | Windows | open the file → Install Certificate → *Trusted Root Certification Authorities* |
+  | macOS | Keychain Access → add it → set *Always Trust* |
+  | iPhone, iPad | open the page in Safari and load it → Settings → *Profile Downloaded* → install; then General → About → *Certificate Trust Settings* → switch it on |
+  | Android | Settings → search for *CA certificate* → install |
+  | Firefox | Settings → Certificates → *View Certificates* → Authorities → Import |
+
+  It is limited to local names and private addresses, so it can't be used for other sites. The Pi
+  issues the server certificate again for a new address or name and before it ends; devices with the
+  installed certificate notice nothing, others ask again. *New certificate* replaces both.
+- **Import your own:** certificate and key as PEM or DER files, or a `.p12`/`.pfx`, with the
+  issuer's certificates if there are any. It has to be valid for the name you open the page with and
+  is not renewed by the Pi. Do this with the page open over HTTPS, so the key is sent encrypted.
+- **Encryption:** TLS 1.3 with a hybrid post-quantum key exchange (X25519MLKEM768) only: Chrome and
+  Edge 131, Firefox 132 (Android 145), Safari on iOS 26 / macOS 26 or later. *Allow older devices*
+  adds TLS 1.2 and classical key exchange. The certificate's signature is classical in both cases.
+  Needs Node.js 24.5 or later (the installer's default has it).
+- **Open the page over HTTPS:** sends browsers from the HTTP address on. If one can't open the page
+  then, `http://<pi>.local/?http` stays on HTTP.
+- A browser treats the HTTPS address as a new page: it asks for the access key once more, and
+  settings kept in the browser (language, layout) start afresh.
+
 ## Backup, access key, MQTT
 
 - **Backup** (System): a JSON file with every setting the unit reports, its EQ presets, setup names
-  and ADI-2-Pi's settings (without key and MQTT password). The content of the unit's 9 setups
+  and ADI-2-Pi's settings (without key, MQTT password and certificates). The content of the unit's 9 setups
   can't be read over MIDI. Unit settings restore to the same model only.
 - **Access key** (System): the page asks for it once per browser; apps send it as `X-ADI2PI-Key`
-  or `?key=` ([API](API.md#security)). *Changes only* lets everyone look (a wall tablet). Plain
-  HTTP: it keeps others out, it doesn't encrypt.
+  or `?key=` ([API](API.md#security)). *Changes only* lets everyone look (a wall tablet). It
+  keeps others out; encryption: [HTTPS](#https).
 - **MQTT** (System): server, user, topic. With *Home Assistant discovery*, volume, mute, source,
   EQ, setups, scenes and the sleep timer appear in Home Assistant. Plain MQTT, for the local
   network. Topics: [API](API.md#mqtt).

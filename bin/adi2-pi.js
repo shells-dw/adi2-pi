@@ -27,6 +27,7 @@ const { Ups } = require('../lib/ups');
 const { Updates } = require('../lib/updates');
 const { OsUpdates } = require('../lib/osupdates');
 const { Network } = require('../lib/network');
+const { HttpsServer } = require('../lib/https');
 const { SelfUpdate } = require('../lib/selfupdate');
 const { NowPlaying } = require('../lib/nowplaying');
 const { version } = require('../package.json');
@@ -143,6 +144,15 @@ const osUpdates = args.mock
 // the Pi's network through NetworkManager; simulated with --mock
 const network = new Network({ log, shared, ...(args.mock ? { run: require('../lib/network-mock').mockNetworkRun() } : {}) });
 
+// HTTPS on a second port (off by default)
+const https = new HttpsServer({ settings, dataDir, host: args.host, httpPort: port, log });
+// a new address goes into the certificate at once
+let addresses = '';
+network.on('status', (n) => {
+  const now = JSON.stringify((n.devices || []).map((d) => d.addresses));
+  if (now !== addresses) { addresses = now; https.apply(); }
+});
+
 // while the Pi plays, the ADI-2's outputs switch to USB (and back afterwards)
 const autoSource = audio ? new AutoSource({ dev, audio, settings, log }) : null;
 const inputPriority = new InputPriority({ dev, settings, log });
@@ -160,7 +170,7 @@ updates.on('found', (latest) => selfUpdate.autoInstall(latest, {
   enabled: () => !!(settings.get().updates || {}).auto,
   playing: () => { const a = audio && audio.status(); return !!(a && a.available && ((a.sources || []).some((x) => x.playing) || (a.outputs || []).length)); },
 }));
-const { server, wss } = createServer({ dev, settings, version, log, allowOrigins: args.allowOrigins, dataDir, shared, pi: args.mock ? true : undefined, bt, audio, receivers, autoSource, trigger, automation, streamVolume, restore, mqtt, ups, updates, osUpdates, selfUpdate, nowPlaying, inputPriority, network });
+const { server, wss } = createServer({ dev, settings, version, log, allowOrigins: args.allowOrigins, dataDir, shared, pi: args.mock ? true : undefined, bt, audio, receivers, autoSource, trigger, automation, streamVolume, restore, mqtt, ups, updates, osUpdates, selfUpdate, nowPlaying, inputPriority, network, https });
 
 server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') log.warn(`port ${port} is already in use – set another one with --port or in settings.json`);
@@ -184,6 +194,7 @@ server.listen(port, args.host, () => {
   updates.start();
   osUpdates.start();
   network.start();
+  https.start();
   selfUpdate.start().catch(() => {});
   if (nowPlaying) nowPlaying.start();
   mqtt.start();
@@ -263,6 +274,7 @@ function shutdown() {
   updates.stop();
   osUpdates.stop();
   network.stop();
+  https.stop();
   selfUpdate.stop();
   if (nowPlaying) nowPlaying.stop();
   mqtt.stop();
