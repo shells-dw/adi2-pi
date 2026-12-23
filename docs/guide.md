@@ -175,7 +175,8 @@ System → *Network* (Raspberry Pi OS and other systems with NetworkManager; not
 - **Keep:** after a change that can cut the connection the page asks whether to keep it. Without an
   answer within 2 minutes the Pi goes back to the previous settings. After a new address, open the
   page there (or by the Pi's name) and choose *Keep*.
-- Wi-Fi can't be switched off while it is the only connection.
+- Wi-Fi can't be switched off while it is the only connection. Switched off, it stays off after a
+  restart; without a cable then, ADI-2-Pi leaves it on if the system switches it on.
 - 5 GHz needs the Wi-Fi country (`sudo raspi-config` → Localisation).
 
 Without an access key, everyone in the network can change this.

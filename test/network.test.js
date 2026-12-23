@@ -2,6 +2,9 @@
 /** The Pi's network: nmcli output, checks, changes with confirm/undo (simulated NetworkManager), API. */
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { Network, fields, parseScan, checkIp, checkPassword } = require('../lib/network');
 const { mockNetworkRun } = require('../lib/network-mock');
 const { MockAdi } = require('../lib/mock-adi');
@@ -173,4 +176,40 @@ test('API: read, change, who may change', async () => {
     assert.strictEqual((await get()).status, 200, 'reading stays open with viewOpen');
     assert.strictEqual((await post(scan, { 'X-ADI2PI-Key': 'secret-key', Host: 'pi.example', Origin: 'http://pi.example' })).status, 200, 'with the key: any name');
   } finally { n.stop(); wss.close(); server.close(); server.closeAllConnections?.(); }
+});
+
+test('Wi-Fi switched off stays off after booting, not without another connection', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adi2-net-')), file = path.join(dir, 'network.json');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const saved = () => JSON.parse(fs.readFileSync(file, 'utf8')).wifiOff;
+  const boot = (t0, m) => { let up = t0; const x = make({ dataDir: dir, uptime: () => up, holdMs: 5 }, m); x.at = (v) => { up = v; }; x.n.start(); return x; };
+  const { n } = make({ dataDir: dir });
+  await n.refresh();
+  await n.wifi(false); await settled(n); await n.undo();
+  assert.ok(!fs.existsSync(file), 'only once it is confirmed');
+  await n.wifi(false); await settled(n); await n.keep();
+  assert.strictEqual(saved(), true);
+
+  const a = boot(20);   // the simulated system starts with Wi-Fi on
+  await until(() => a.n.view().available && !a.n.view().wifi.enabled);
+  await a.run('nmcli', ['radio', 'wifi', 'on']);   // once more, later while booting
+  await until(async () => (await a.n.refresh()) && !a.n.view().wifi.enabled);
+  a.at(400); await until(() => !a.n.holding);
+  assert.strictEqual(saved(), true);
+  await a.run('nmcli', ['radio', 'wifi', 'on']); await a.n.refresh();
+  assert.strictEqual(a.n.view().wifi.enabled, true, 'switched on elsewhere later: that counts');
+  assert.strictEqual(saved(), false);
+
+  fs.writeFileSync(file, '{"wifiOff":true}');
+  const b = boot(20, { cable: false });
+  await until(() => b.n.view().available); await sleep(30);
+  assert.strictEqual(b.n.view().wifi.enabled, true, 'the only connection stays');
+  b.at(400); await until(() => !b.n.holding); await b.n.refresh();
+  assert.strictEqual(saved(), true, 'tried again after the next boot');
+
+  const c = boot(20);
+  await until(() => c.n.view().available && !c.n.view().wifi.enabled);
+  await c.n.wifi(true); await sleep(30);
+  assert.deepStrictEqual([c.n.view().wifi.enabled, saved()], [true, false], 'switched on on the page');
+  for (const x of [a, b, c]) x.n.stop();
 });

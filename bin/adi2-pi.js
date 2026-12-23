@@ -142,7 +142,7 @@ const osUpdates = args.mock
   : new OsUpdates({ settings, dataDir, log, shared });
 
 // the Pi's network through NetworkManager; simulated with --mock
-const network = new Network({ log, shared, ...(args.mock ? { run: require('../lib/network-mock').mockNetworkRun() } : {}) });
+const network = new Network({ log, shared, dataDir, ...(args.mock ? { run: require('../lib/network-mock').mockNetworkRun() } : {}) });
 
 // HTTPS on a second port (off by default)
 const https = new HttpsServer({ settings, dataDir, host: args.host, httpPort: port, log });
